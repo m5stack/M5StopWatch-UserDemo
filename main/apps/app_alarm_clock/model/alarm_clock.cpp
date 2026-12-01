@@ -90,7 +90,7 @@ void AlarmClock::update()
         }
 
         alarm._last_triggered_date_key = date_key;
-        const auto time = alarm.time();
+        const auto time                = alarm.time();
         mclog::tagInfo(_tag, "alarm triggered, id: {}, time: {}", alarm_id, format_time(time));
         if (_on_triggered) _on_triggered(time);
     });
@@ -180,7 +180,7 @@ void AlarmClock::forEachAlarm(const std::function<void(int, Alarm&)>& visitor)
 
 void AlarmClock::clearAlarms()
 {
-    _alarms = {};
+    _alarms     = {};
     _slot_count = _free_count = 0;
 }
 

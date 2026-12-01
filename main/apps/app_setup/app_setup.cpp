@@ -24,12 +24,12 @@ void AppSetup::onOpen()
     mclog::tagInfo(getAppInfo().name, "on open");
     _key_manager = std::make_unique<input::KeyManager>();
     _magic_count = 0;
-    _view = std::make_unique<view::SettingsView>();
+    _view        = std::make_unique<view::SettingsView>();
 }
 
 void AppSetup::onRunning()
 {
-    using Action = view::SettingsView::Action;
+    using Action   = view::SettingsView::Action;
     const auto key = _key_manager->update();
     if (key == input::KeyEvent::GoHome) {
         close();

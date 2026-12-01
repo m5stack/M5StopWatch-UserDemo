@@ -13,14 +13,17 @@ namespace {
 class MooncakeDisplayBackend final : public mcui::backend::M5GfxBackend<lgfx::LGFX_Device> {
 public:
     explicit MooncakeDisplayBackend(Hal& hal)
-        : M5GfxBackend(hal.getDisplay(), {
-              .align_x = 2,
-              .align_y = 2,
-              .use_dma = false,
-              // Match the panel buffer so M5GFX can copy packed rows without color conversion.
-              .byte_swap_565 = hal.getDisplay().getColorDepth() == lgfx::rgb565_2Byte,
-          }),
-          _hal(hal) {}
+        : M5GfxBackend(hal.getDisplay(),
+                       {
+                           .align_x = 2,
+                           .align_y = 2,
+                           .use_dma = false,
+                           // Match the panel buffer so M5GFX can copy packed rows without color conversion.
+                           .byte_swap_565 = hal.getDisplay().getColorDepth() == lgfx::rgb565_2Byte,
+                       }),
+          _hal(hal)
+    {
+    }
 
     void BeginFrame(const mcui::render::Rect& area) override
     {

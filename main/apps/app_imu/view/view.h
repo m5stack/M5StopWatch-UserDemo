@@ -31,9 +31,9 @@ private:
     mcui::core::SpringState _anim_size;
     mcui::core::SpringState _anim_orbit_angle;
     uint32_t _last_animation;
-    bool _touch_down = false;
+    bool _touch_down              = false;
     bool _orbit_angle_initialized = false;
-    float _orbit_angle_unwrapped = 0.0f;
+    float _orbit_angle_unwrapped  = 0.0f;
     ImuScene _scene;
 
     const mcui::render::DisplayCaps _caps;

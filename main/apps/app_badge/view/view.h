@@ -24,7 +24,7 @@ public:
     void showEditorMessage(std::string_view message);
 
 private:
-    static constexpr int StripRows = 16;
+    static constexpr int StripRows            = 16;
     static constexpr std::size_t CommandCount = 26;
 
     void render(bool editor = false, std::string_view message = {});
@@ -36,8 +36,8 @@ private:
     bool _confirming = false;
     std::array<mcui::core::WidgetStateSlot, 2> _buttons{};
     std::array<int, 2> _press_progress{};
-    uint32_t _last_update = 0;
-    bool _has_image = false;
+    uint32_t _last_update   = 0;
+    bool _has_image         = false;
     uint32_t _image_version = 0;
     // AP setup and HTTP callbacks may both report status during the session.
     std::mutex _editor_mutex;

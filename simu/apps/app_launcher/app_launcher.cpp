@@ -22,7 +22,7 @@ void AppLauncher::onLauncherOpen()
 
 #ifndef STOPWATCH_LAUNCHER_PROFILE
     const bool needs_guide = _is_first_open && hal.shouldShowGuide();
-    const bool show_guide = needs_guide && view::draw_launcher_guide();
+    const bool show_guide  = needs_guide && view::draw_launcher_guide();
     if (needs_guide && !show_guide) {
         mclog::tagError(getAppInfo().name, "guide rendering failed");
     }
@@ -58,7 +58,6 @@ void AppLauncher::onLauncherClose()
 {
     mclog::tagInfo(getAppInfo().name, "on close");
     _view.reset();
-
 }
 
 void AppLauncher::onLauncherDestroy()

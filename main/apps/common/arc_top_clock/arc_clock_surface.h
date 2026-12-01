@@ -13,18 +13,20 @@ namespace view {
 
 class ArcClockSurface {
 public:
-    explicit ArcClockSurface(mcui::render::Color color = mcui::render::Color::FromHex(0xffffff)) : _color(color) {}
+    explicit ArcClockSurface(mcui::render::Color color = mcui::render::Color::FromHex(0xffffff)) : _color(color)
+    {
+    }
 
     void Update(mcui::render::IRasterizer& rasterizer, const mcui::render::Rect& screen, int minute,
                 mcui::render::PixelFormat format)
     {
         using namespace mcui::render;
-        const int cx = screen.width / 2;
+        const int cx       = screen.width / 2;
         const float radius = screen.height / 2.0F;
         if (minute == _minute && cx == _cx && radius == _radius && format == _surface.format) return;
-        _minute = minute;
-        _cx = cx;
-        _radius = radius;
+        _minute  = minute;
+        _cx      = cx;
+        _radius  = radius;
         _surface = {};
 
         // Keep screen coordinates so bilinear coverage rounds the same way as direct drawing.
@@ -55,8 +57,14 @@ public:
         _surface = SurfaceView::FromSurface(target);
     }
 
-    mcui::render::SurfaceView View() const { return _surface; }
-    mcui::render::Point Position() const { return _position; }
+    mcui::render::SurfaceView View() const
+    {
+        return _surface;
+    }
+    mcui::render::Point Position() const
+    {
+        return _position;
+    }
 
 private:
     const mcui::render::Color _color;
@@ -64,8 +72,8 @@ private:
     std::array<uint16_t, ArcClockWidth * Height> _pixels{};
     mcui::render::SurfaceView _surface{};
     mcui::render::Point _position{};
-    int _minute = -1;
-    int _cx = 0;
+    int _minute   = -1;
+    int _cx       = 0;
     float _radius = 0;
 };
 

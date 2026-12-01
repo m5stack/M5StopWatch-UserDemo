@@ -13,17 +13,17 @@
 namespace view {
 
 inline constexpr int ImuReticleLength = 289;
-inline constexpr int ImuBallMinSize = 80;
-inline constexpr int ImuBallMaxSize = 120;
-inline constexpr int ImuOrbitRadius = 214;
+inline constexpr int ImuBallMinSize   = 80;
+inline constexpr int ImuBallMaxSize   = 120;
+inline constexpr int ImuOrbitRadius   = 214;
 inline constexpr int ImuSceneCommands = 9;
 
 struct ImuScene {
     int ball_size = ImuBallMinSize;
-    int ball_x = 0;
-    int ball_y = 0;
-    int orbit_x = 0;
-    int orbit_y = -ImuOrbitRadius;
+    int ball_x    = 0;
+    int ball_y    = 0;
+    int orbit_x   = 0;
+    int orbit_y   = -ImuOrbitRadius;
     std::array<float, 3> acceleration{};
     bool show_readings = true;
 };
@@ -31,14 +31,14 @@ struct ImuScene {
 inline void draw_imu_scene(mcui::render::Canvas& canvas, const mcui::render::Rect& screen, const ImuScene& scene)
 {
     using namespace mcui::render;
-    const int cx = screen.x + screen.width / 2;
-    const int cy = screen.y + screen.height / 2;
-    constexpr auto Orange = Color::FromHex(0xffb333);
-    constexpr auto Green = Color::FromHex(0xcbffb1);
-    constexpr auto White = Color::FromHex(0xffffff);
+    const int cx            = screen.x + screen.width / 2;
+    const int cy            = screen.y + screen.height / 2;
+    constexpr auto Orange   = Color::FromHex(0xffb333);
+    constexpr auto Green    = Color::FromHex(0xcbffb1);
+    constexpr auto White    = Color::FromHex(0xffffff);
     constexpr int CrossSize = 36;
-    constexpr int DotSize = 18;
-    const auto centered = [](int x, int y, int16_t width, int16_t height) {
+    constexpr int DotSize   = 18;
+    const auto centered     = [](int x, int y, int16_t width, int16_t height) {
         return Rect{int16_t(x - width / 2), int16_t(y - height / 2), width, height};
     };
 
@@ -58,8 +58,8 @@ inline void draw_imu_scene(mcui::render::Canvas& canvas, const mcui::render::Rec
         for (size_t i = 0; i < Readings.size(); ++i) {
             char label[16];
             std::snprintf(label, sizeof(label), "%c: %.1f", int('X' + i), scene.acceleration[i]);
-            canvas.Text(7 + i, {int16_t(cx + Readings[i].x), int16_t(cy + Readings[i].y)},
-                        label, UiMontserrat16, Green);
+            canvas.Text(7 + i, {int16_t(cx + Readings[i].x), int16_t(cy + Readings[i].y)}, label, UiMontserrat16,
+                        Green);
         }
     }
 }

@@ -213,7 +213,7 @@ bool load_badge_slot(OwnedSurface& image, PixelFormat format, std::size_t slot)
 
     const ReadStream stream{
         .read = +[](void* source, uint8_t* dst, std::size_t size) -> int32_t {
-            auto* input = static_cast<FILE*>(source);
+            auto* input      = static_cast<FILE*>(source);
             const auto bytes = fread(dst, 1, size, input);
             return ferror(input) ? -1 : static_cast<int32_t>(bytes);
         },
@@ -393,7 +393,7 @@ bool save_badge_upload(const badge::config_ap::UploadRequest& request, std::stri
 bool Hal::loadBadgeImage(OwnedSurface& image, PixelFormat format, int direction)
 {
     const int active = read_active_slot();
-    const int slots = _max_badge_slot_count;
+    const int slots  = _max_badge_slot_count;
     if (direction == 0 && load_badge_slot(image, format, active)) return true;
 
     for (int step = 0; step < slots; ++step) {

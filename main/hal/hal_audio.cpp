@@ -226,15 +226,15 @@ private:
 
         i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_PORT, I2S_ROLE_MASTER);
         i2s_std_config_t std_cfg   = {
-              .clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate),
-              .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-              .gpio_cfg =
+            .clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate),
+            .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+            .gpio_cfg =
                 {
-                      .mclk = I2S_MCLK_PIN,
-                      .bclk = I2S_BCLK_PIN,
-                      .ws   = I2S_LRCK_PIN,
-                      .dout = I2S_DDAC_OUT_PIN,
-                      .din  = I2S_DADC_IN_PIN,
+                    .mclk = I2S_MCLK_PIN,
+                    .bclk = I2S_BCLK_PIN,
+                    .ws   = I2S_LRCK_PIN,
+                    .dout = I2S_DDAC_OUT_PIN,
+                    .din  = I2S_DADC_IN_PIN,
                 },
         };
 
@@ -424,7 +424,7 @@ private:
     std::array<int16_t, spectrum_hop_size> _spectrum_pcm_hop                       = {};
     std::array<float, spectrum_fft_size> _spectrum_time_domain                     = {};
     std::array<float, spectrum_fft_size> _spectrum_window                          = {};
-    std::array<float, spectrum_fft_size* 2> _spectrum_fft_buffer                   = {};
+    std::array<float, spectrum_fft_size * 2> _spectrum_fft_buffer                  = {};
     std::array<float, Hal::AudioSpectrumFrame::bandCount> _spectrum_raw_bands      = {};
     std::array<float, Hal::AudioSpectrumFrame::bandCount> _spectrum_smoothed_bands = {};
     std::array<float, Hal::AudioSpectrumFrame::bandCount> _spectrum_noise_floor    = {};

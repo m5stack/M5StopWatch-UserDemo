@@ -77,7 +77,9 @@ class M5StopWatch : public M5GFX {
     bool _use_framebuffer;
 
 public:
-    explicit M5StopWatch(bool use_framebuffer = true) : _use_framebuffer(use_framebuffer) {}
+    explicit M5StopWatch(bool use_framebuffer = true) : _use_framebuffer(use_framebuffer)
+    {
+    }
 
     // static constexpr int in_i2c_port                   = 0;  // I2C_NUM_0
 
@@ -165,8 +167,8 @@ public:
 
     void setTearScanline(uint16_t scanline)
     {
-        const uint8_t commands[] = {0x44, 2, static_cast<uint8_t>(scanline >> 8),
-                                   static_cast<uint8_t>(scanline), 0xff, 0xff};
+        const uint8_t commands[] = {0x44, 2,   static_cast<uint8_t>(scanline >> 8), static_cast<uint8_t>(scanline),
+                                    0xff, 0xff};
         _panel_instance.command_list(commands);
     }
 };
@@ -188,24 +190,24 @@ void Hal::runDisplayProbe()
         return;
     }
 
-    constexpr auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
+    constexpr auto caps               = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
     constexpr size_t pixels_per_strip = PanelWidth * StripRows;
-    constexpr size_t bytes_per_strip = pixels_per_strip * sizeof(uint16_t);
-    const auto free_before = heap_caps_get_free_size(caps);
-    using Buffer = std::unique_ptr<uint16_t, decltype(&heap_caps_free)>;
-    const auto allocate = [] {
-        return Buffer(static_cast<uint16_t*>(heap_caps_aligned_calloc(32, pixels_per_strip, sizeof(uint16_t), caps)),
+    constexpr size_t bytes_per_strip  = pixels_per_strip * sizeof(uint16_t);
+    const auto free_before            = heap_caps_get_free_size(caps);
+    using Buffer                      = std::unique_ptr<uint16_t, decltype(&heap_caps_free)>;
+    const auto allocate               = [] {
+        return Buffer(static_cast<uint16_t *>(heap_caps_aligned_calloc(32, pixels_per_strip, sizeof(uint16_t), caps)),
                       heap_caps_free);
     };
-    auto first = allocate();
+    auto first  = allocate();
     auto second = allocate();
     if (!first || !second) {
         mclog::tagError(_tag, "display probe: cannot allocate 2 x {} internal DMA bytes (free before: {})",
-                       bytes_per_strip, free_before);
+                        bytes_per_strip, free_before);
         return;
     }
-    mclog::tagInfo(_tag, "display probe: 2 x {} internal DMA bytes, free {} -> {}",
-                   bytes_per_strip, free_before, heap_caps_get_free_size(caps));
+    mclog::tagInfo(_tag, "display probe: 2 x {} internal DMA bytes, free {} -> {}", bytes_per_strip, free_before,
+                   heap_caps_get_free_size(caps));
 
     constexpr uint16_t probe_scanline = 380;
     TearSync tear_sync(cfg_pin_te);
@@ -221,10 +223,10 @@ void Hal::runDisplayProbe()
     const RoundScreenMask mask(PanelWidth);
     DmaStripBackend backend(*device, mask, first.get(), second.get(), te_status == ESP_OK ? &tear_sync : nullptr);
     const auto format = backend.Caps().format;
-    auto probe = std::unique_ptr<DisplayProbe>(new (std::nothrow) DisplayProbe(
-        backend, []() -> uint64_t { return esp_timer_get_time(); },
-        {first.get(), PanelWidth, StripRows, PanelWidth, format},
-        {second.get(), PanelWidth, StripRows, PanelWidth, format}));
+    auto probe        = std::unique_ptr<DisplayProbe>(
+        new (std::nothrow) DisplayProbe(backend, []() -> uint64_t { return esp_timer_get_time(); },
+                                        {first.get(), PanelWidth, StripRows, PanelWidth, format},
+                                        {second.get(), PanelWidth, StripRows, PanelWidth, format}));
     if (!probe) {
         mclog::tagError(_tag, "display probe: cannot allocate compositor state");
         return;
@@ -234,7 +236,7 @@ void Hal::runDisplayProbe()
     imu_init();
     input_sampler_init();
     auto last_input_log = millis();
-    int last_fingers = 0;
+    int last_fingers    = 0;
 #endif
     while (probe->Update() && !backend.Failed()) {
         backend.ReleaseCompletedFrame();
@@ -242,10 +244,10 @@ void Hal::runDisplayProbe()
 #ifdef CONFIG_STOPWATCH_INPUT_PROBE
         updateImuData();
         const auto fingers = getTouchPoint().num;
-        const auto now = millis();
+        const auto now     = millis();
         if (fingers != last_fingers || now - last_input_log >= 200) {
             report_input_probe();
-            last_fingers = fingers;
+            last_fingers   = fingers;
             last_input_log = now;
         }
 #endif
@@ -290,7 +292,7 @@ void Hal::presentDisplayFrame()
 void Hal::setBackLightBrightness(int brightness, bool saveToSettings)
 {
     const auto previous = _bl_brightness;
-    _bl_brightness = std::clamp(brightness, 0, 100);
+    _bl_brightness      = std::clamp(brightness, 0, 100);
     if (previous == 0 && _bl_brightness > 0) setPowerLed(false);
 
     const int set_target = _bl_brightness * 255 / 100;

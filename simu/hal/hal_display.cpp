@@ -29,10 +29,10 @@ public:
         const float radius = height / 2.0F;
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                const float dx = x + 0.5F - width / 2.0F;
-                const float dy = y + 0.5F - radius;
+                const float dx       = x + 0.5F - width / 2.0F;
+                const float dy       = y + 0.5F - radius;
                 const float coverage = std::clamp(std::sqrt(dx * dx + dy * dy) - radius + 0.5F, 0.0F, 1.0F);
-                const auto alpha = static_cast<uint32_t>(std::lround(coverage * 255));
+                const auto alpha     = static_cast<uint32_t>(std::lround(coverage * 255));
                 // Panel_sdl expects RGBA in the frame overlay.
                 _round_mask[y * width + x] = 0x27272700U | alpha;
             }
@@ -42,8 +42,14 @@ public:
 
     // SDL reads the framebuffer on its event thread. Hold its recursive mutex
     // across the entire frame so it cannot sample the clear or partial redraw.
-    void beginFrame() { SDL_LockMutex(_sdl_mutex); }
-    void endFrame() { SDL_UnlockMutex(_sdl_mutex); }
+    void beginFrame()
+    {
+        SDL_LockMutex(_sdl_mutex);
+    }
+    void endFrame()
+    {
+        SDL_UnlockMutex(_sdl_mutex);
+    }
 
 private:
     std::vector<uint32_t> _round_mask;
@@ -59,7 +65,7 @@ StopWatchSimulatorPanel* init_display_panel()
 {
     mclog::tagInfo(_tag, "display init");
 
-    constexpr int width = display_probe::SimulatorWidth;
+    constexpr int width  = display_probe::SimulatorWidth;
     constexpr int height = display_probe::ScreenHeight;
 
     auto panel  = new StopWatchSimulatorPanel(width, height);
@@ -95,7 +101,9 @@ StopWatchSimulatorPanel* init_display_panel()
 class SdlProbeBackend final : public mcui::backend::M5GfxBackend<M5GFX> {
 public:
     SdlProbeBackend(StopWatchSimulatorPanel& panel, const display_probe::RoundScreenMask& mask)
-        : M5GfxBackend(_display, {.use_dma = false, .mask = &mask}), panel_(panel) {}
+        : M5GfxBackend(_display, {.use_dma = false, .mask = &mask}), panel_(panel)
+    {
+    }
 
     void BeginFrame(const mcui::render::Rect& area) override
     {
@@ -123,10 +131,12 @@ int RunSdl(bool* running)
         static std::array<uint16_t, SimulatorWidth * StripRows> pixels{};
         const RoundScreenMask mask(SimulatorWidth);
         SdlProbeBackend backend(*panel, mask);
-        DisplayProbe probe(backend, []() -> uint64_t {
-            using namespace std::chrono;
-            return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
-        }, {pixels.data(), SimulatorWidth, StripRows, SimulatorWidth, backend.Caps().format});
+        DisplayProbe probe(backend,
+                           []() -> uint64_t {
+                               using namespace std::chrono;
+                               return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+                           },
+                           {pixels.data(), SimulatorWidth, StripRows, SimulatorWidth, backend.Caps().format});
 
         while (*running) {
             if (!probe.Update()) break;
@@ -147,10 +157,9 @@ int RunSdl(bool* running)
 void Hal::display_init()
 {
     init_display_panel();
-
 }
 
-LGFX_Device &Hal::getDisplay()
+LGFX_Device& Hal::getDisplay()
 {
     return _display;
 }
@@ -158,14 +167,14 @@ LGFX_Device &Hal::getDisplay()
 void Hal::beginDisplayFrame()
 {
     _display.waitDisplay();
-    static_cast<StopWatchSimulatorPanel *>(_display.getPanel())->beginFrame();
+    static_cast<StopWatchSimulatorPanel*>(_display.getPanel())->beginFrame();
     _display.startWrite();
 }
 
 void Hal::presentDisplayFrame()
 {
     _display.endWrite();
-    static_cast<StopWatchSimulatorPanel *>(_display.getPanel())->endFrame();
+    static_cast<StopWatchSimulatorPanel*>(_display.getPanel())->endFrame();
     _display.display();
 }
 

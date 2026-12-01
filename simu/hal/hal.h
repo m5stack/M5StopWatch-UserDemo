@@ -113,7 +113,10 @@ public:
     void beginDisplayFrame();
     void presentDisplayFrame();
     mcui::render::IDisplayBackend& getMooncakeDisplay();
-    void invalidateMooncakeFrame() { _mooncake_frame_overwritten = true; }
+    void invalidateMooncakeFrame()
+    {
+        _mooncake_frame_overwritten = true;
+    }
     // The foreground owner uses a consumed invalidation to cancel any pending touch.
     bool refreshMooncakeFrameIfNeeded(mcui::render::Compositor& compositor);
 
@@ -124,8 +127,14 @@ public:
         int y   = -1;
     };
     TouchPoint getTouchPoint();
-    input::TouchContacts getTouchContacts() { return {}; }
-    bool supportsMultiTouch() const { return false; }
+    input::TouchContacts getTouchContacts()
+    {
+        return {};
+    }
+    bool supportsMultiTouch() const
+    {
+        return false;
+    }
 
     /* ---------------------------------- Audio --------------------------------- */
     void setSpeakerVolume(int volume, bool saveToSettings = false);
@@ -211,10 +220,13 @@ public:
     const ButtonConfig& getButtonConfig(bool loadFromSettings = false);
 
     /* ---------------------------------- Wi-Fi --------------------------------- */
-    using WifiMode = stopwatch::WifiMode;
+    using WifiMode   = stopwatch::WifiMode;
     using WifiStatus = stopwatch::WifiStatus;
     void setWifiEnabled(bool enabled, bool saveToSettings = true);
-    WifiStatus getWifiStatus() const { return _wifi_status; }
+    WifiStatus getWifiStatus() const
+    {
+        return _wifi_status;
+    }
 
     /* ---------------------------------- Badge --------------------------------- */
     bool loadBadgeImage(mcui::render::OwnedSurface& image, mcui::render::PixelFormat format, int direction);

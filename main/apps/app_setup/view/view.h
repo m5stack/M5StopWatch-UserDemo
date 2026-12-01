@@ -32,8 +32,8 @@ public:
 private:
     enum class Page { Menu, Brightness, Volume, Button, Wifi, About, Time, YearMonth, Day, TouchTest };
     static constexpr int16_t StripRows = 16;
-    static constexpr int CommandCount = 48;
-    static constexpr int HitCount = 10;
+    static constexpr int CommandCount  = 48;
+    static constexpr int HitCount      = 10;
 
     void open(Page page);
     void cancelTouch();
@@ -61,26 +61,26 @@ private:
     const std::string _version;
     mcui::core::GestureRecognizer _gesture;
     mcui::render::Point _position{};
-    bool _touch_down = false;
-    bool _wait_for_release = false;
-    bool _slider_touch = false;
-    bool _slider_dragging = false;
+    bool _touch_down        = false;
+    bool _wait_for_release  = false;
+    bool _slider_touch      = false;
+    bool _slider_dragging   = false;
     int16_t _slider_start_x = 0;
-    bool _needs_frame = true;
-    uint32_t _last_frame = 0;
-    uint32_t _frame = 0;
-    Page _page = Page::Menu;
+    bool _needs_frame       = true;
+    uint32_t _last_frame    = 0;
+    uint32_t _frame         = 0;
+    Page _page              = Page::Menu;
     mcui::core::ScrollState _menu_scroll{};
     RoundScrollIndicator _scroll_indicator;
-    float _level = 0;
+    float _level       = 0;
     int _applied_level = 0;
     Hal::WifiStatus _wifi_status;
     uint32_t _last_wifi_poll = 0;
     Hal::ButtonConfig _button_config{};
     Hal::ButtonConfig _applied_config{};
-    uint32_t _about_progress = 0;
+    uint32_t _about_progress     = 0;
     uint32_t _next_progress_tick = 0;
-    int _pending_burst_steps = 0;
+    int _pending_burst_steps     = 0;
     std::array<int, 3> _date_time_values{};
     std::array<mcui::kit::RollerState, 3> _rollers{};
     std::array<mcui::kit::NumberFlowState, 3> _date_time_preview{};

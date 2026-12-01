@@ -29,15 +29,15 @@ private:
     bool _fluid_ready = false;
 
     std::atomic<bool> _render_running{false};
-    bool _render_task_created = false;
-    TaskHandle_t _render_task = nullptr;
+    bool _render_task_created         = false;
+    TaskHandle_t _render_task         = nullptr;
     SemaphoreHandle_t _render_stopped = nullptr;
 
-    int64_t _next_imu_micros = 0;
+    int64_t _next_imu_micros        = 0;
     int64_t _next_simulation_micros = 0;
-    int64_t _next_render_micros = 0;
-    int64_t _last_imu_micros = 0;
-    bool _touch_down = false;
+    int64_t _next_render_micros     = 0;
+    int64_t _last_imu_micros        = 0;
+    bool _touch_down                = false;
 
     static void renderTaskEntry(void* arg);
     void renderLoop();

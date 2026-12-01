@@ -14,10 +14,10 @@ using namespace mcui::kit;
 namespace view {
 namespace {
 
-constexpr int16_t PanelWidth = 100;
+constexpr int16_t PanelWidth  = 100;
 constexpr int16_t PanelHeight = 132;
-constexpr int16_t PanelGap = 17;
-constexpr int16_t RowWidth = 3 * PanelWidth + 2 * PanelGap;
+constexpr int16_t PanelGap    = 17;
+constexpr int16_t RowWidth    = 3 * PanelWidth + 2 * PanelGap;
 constexpr mcui::core::SpringConfig EntrySpring{.stiffness = 76.0f, .damping = 15.0f, .rest_epsilon = 0.02f};
 constexpr mcui::core::SpringConfig DigitSpring{.stiffness = 210.0f, .damping = 23.0f, .rest_epsilon = 0.02f};
 
@@ -48,39 +48,44 @@ public:
         const auto& screen = frame.screen;
         const auto& colors = _themes[_theme_index];
         canvas.FillRect(1, screen, Color::FromHex(colors.backgroundColor));
-        const Rect row{int16_t((screen.width - RowWidth) / 2),
-                       int16_t((screen.height - PanelHeight) / 2 - 22), RowWidth, PanelHeight};
+        const Rect row{int16_t((screen.width - RowWidth) / 2), int16_t((screen.height - PanelHeight) / 2 - 22),
+                       RowWidth, PanelHeight};
         for (size_t i = 0; i < _states.size(); ++i) {
             const Rect panel{int16_t(row.x + int(i) * (PanelWidth + PanelGap)), row.y, PanelWidth, PanelHeight};
             canvas.RoundRect(2 + i, panel, 42, Color::FromHex(colors.panelColor));
         }
 
-        const Theme theme{.text_primary = Color::FromHex(colors.timeColor),
-                          .title_font = &WatchFaceNumberFont, .title_scale = 1};
-        const auto& time = frame.time;
+        const Theme theme{
+            .text_primary = Color::FromHex(colors.timeColor), .title_font = &WatchFaceNumberFont, .title_scale = 1};
+        const auto& time  = frame.time;
         const auto values = _show_zero ? std::array{0, 0, 0} : std::array{time.tm_hour, time.tm_min, time.tm_sec};
         // Time spent idle belongs to the previous value, so a new animation starts at dt = 0.
-        const auto dt = _digits_animating ? std::min(frame.dt_ms, uint32_t{40}) : 0;
-        bool animating = false;
+        const auto dt      = _digits_animating ? std::min(frame.dt_ms, uint32_t{40}) : 0;
+        bool animating     = false;
         const auto& spring = _entering ? EntrySpring : DigitSpring;
         PageBuilder page({.canvas = &canvas, .viewport = row, .dt_ms = dt, .theme = &theme});
         page.HStack({.gap = PanelGap, .height = PanelHeight}, [&] {
             for (size_t i = 0; i < values.size(); ++i) {
-                const auto result = page.NumberFlow({.id = mcui::core::WidgetId(10 + i), .value = double(values[i]),
-                                                     .min_integer_digits = 2, .align = TextAlign::kCenter,
-                                                     .stagger_ms = 0, .spring = spring, .state = &_states[i],
-                                                     .width = PanelWidth, .height = PanelHeight,
-                                                     .motion = MotionMode::kEnabled});
+                const auto result = page.NumberFlow({.id                 = mcui::core::WidgetId(10 + i),
+                                                     .value              = double(values[i]),
+                                                     .min_integer_digits = 2,
+                                                     .align              = TextAlign::kCenter,
+                                                     .stagger_ms         = 0,
+                                                     .spring             = spring,
+                                                     .state              = &_states[i],
+                                                     .width              = PanelWidth,
+                                                     .height             = PanelHeight,
+                                                     .motion             = MotionMode::kEnabled});
                 animating |= result.animating;
             }
         });
         const bool needs_frame = _show_zero || animating;
-        _show_zero = false;
-        _digits_animating = animating;
+        _show_zero             = false;
+        _digits_animating      = animating;
         _entering &= needs_frame && frame.elapsed_ms < 650;
 
-        drawWatchFaceDate(canvas, 5, {int16_t(screen.width / 2), int16_t(screen.height / 2 + 76)},
-                          time, Color::FromHex(colors.dateColor));
+        drawWatchFaceDate(canvas, 5, {int16_t(screen.width / 2), int16_t(screen.height / 2 + 76)}, time,
+                          Color::FromHex(colors.dateColor));
         return needs_frame;
     }
 
@@ -92,10 +97,10 @@ public:
 
 private:
     std::array<NumberFlowState, 3> _states{};
-    size_t _theme_index = 0;
-    bool _show_zero = true;
+    size_t _theme_index    = 0;
+    bool _show_zero        = true;
     bool _digits_animating = false;
-    bool _entering = true;
+    bool _entering         = true;
 };
 
 }  // namespace

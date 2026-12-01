@@ -16,13 +16,13 @@ using namespace mcui::core;
 using namespace mcui::kit;
 using namespace mcui::render;
 
-constexpr int16_t RollerHeight = 164;
-constexpr int16_t RollerWidth = 160;
-constexpr int16_t RollerTop = 138;
-constexpr int16_t ConfirmTop = 343;
-constexpr int16_t ConfirmWidth = 374;
+constexpr int16_t RollerHeight  = 164;
+constexpr int16_t RollerWidth   = 160;
+constexpr int16_t RollerTop     = 138;
+constexpr int16_t ConfirmTop    = 343;
+constexpr int16_t ConfirmWidth  = 374;
 constexpr int16_t ConfirmHeight = 130;
-constexpr auto White = Color::FromHex(0xffffff);
+constexpr auto White            = Color::FromHex(0xffffff);
 constexpr std::array Counts{24, 60};
 constexpr auto NumberLabels = [] {
     std::array<std::array<char, 3>, 60> labels{};
@@ -61,13 +61,12 @@ void AlarmClockView::cancelRollerMotion()
 }
 
 void AlarmClockView::drawRoller(Canvas& canvas, WidgetId id, const Rect& rect, const RollerProps& props,
-                               const RollerResult& result, const Theme&, void*)
+                                const RollerResult& result, const Theme&, void*)
 {
     const auto center_x = rect.x + rect.width / 2;
     const auto center_y = rect.y + rect.height / 2;
     canvas.RoundRect(SubDrawId(id, 0), rect, 52, Color::FromHex(0x343434));
-    canvas.FillRect(SubDrawId(id, 1), {rect.x, int16_t(center_y - 23), rect.width, 47},
-                    Color::FromHex(0x696969));
+    canvas.FillRect(SubDrawId(id, 1), {rect.x, int16_t(center_y - 23), rect.width, 47}, Color::FromHex(0x696969));
 
     const int row = int(std::floor(result.visual_index));
     for (int delta = -2; delta <= 3; ++delta) {
@@ -88,17 +87,27 @@ void AlarmClockView::drawAdd(PageBuilder& page, Canvas& canvas)
         page.Spacer(center - 170);
         for (size_t i = 0; i < _rollers.size(); ++i) {
             if (i > 0) page.Spacer(20);
-            page.Roller({.id = WidgetId(20 + i), .options = Numbers.data(), .option_count = size_t(Counts[i]),
-                         .selected = Binding<int>::FromPointer(&_add_values[i]), .state = &_rollers[i],
-                         .visible_rows = 3, .item_height = RollerRowHeight, .loop = true,
-                         .width = RollerWidth, .height = RollerHeight});
+            page.Roller({.id           = WidgetId(20 + i),
+                         .options      = Numbers.data(),
+                         .option_count = size_t(Counts[i]),
+                         .selected     = Binding<int>::FromPointer(&_add_values[i]),
+                         .state        = &_rollers[i],
+                         .visible_rows = 3,
+                         .item_height  = RollerRowHeight,
+                         .loop         = true,
+                         .width        = RollerWidth,
+                         .height       = RollerHeight});
         }
     });
     page.Spacer(ConfirmTop - RollerTop - RollerHeight);
     page.HStack({.gap = 0, .height = ConfirmHeight}, [&] {
         page.Spacer(center - ConfirmWidth / 2);
-        if (page.Button({.id = 22, .label = "OK", .width = ConfirmWidth, .height = ConfirmHeight,
-                         .variant = ButtonVariant::kPrimary}).clicked) {
+        if (page.Button({.id      = 22,
+                         .label   = "OK",
+                         .width   = ConfirmWidth,
+                         .height  = ConfirmHeight,
+                         .variant = ButtonVariant::kPrimary})
+                .clicked) {
             cancelRollerMotion();
             _alarm_clock.addAlarm({uint8_t(_add_values[0]), uint8_t(_add_values[1])}, true);
             closeAdd();

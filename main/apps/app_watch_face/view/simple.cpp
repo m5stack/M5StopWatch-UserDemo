@@ -50,7 +50,7 @@ public:
             if (!_orbit.active && std::abs(_orbit.target) >= 360.0f) {
                 _orbit.SnapTo(std::fmod(_orbit.target, 360.0f));
             }
-            const float next = frame.time.tm_sec * 6.0f;
+            const float next   = frame.time.tm_sec * 6.0f;
             const float target = _second < 0 ? next : _orbit.target + std::remainder(next - _orbit.target, 360.0f);
             _orbit.SetTarget(target);
             _second = frame.time.tm_sec;
@@ -98,10 +98,10 @@ public:
 
 private:
     mcui::core::SpringState _orbit{};
-    int _second = -1;
+    int _second         = -1;
     size_t _theme_index = 0;
-    bool _tips_visible = false;
-    bool _show_ball = true;
+    bool _tips_visible  = false;
+    bool _show_ball     = true;
 };
 
 }  // namespace

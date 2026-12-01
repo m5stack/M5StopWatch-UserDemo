@@ -13,8 +13,10 @@ namespace display_probe {
 
 class TearSync final : public FullFrameSync {
 public:
-    explicit TearSync(gpio_num_t pin) : pin_(pin) {}
-    TearSync(const TearSync&) = delete;
+    explicit TearSync(gpio_num_t pin) : pin_(pin)
+    {
+    }
+    TearSync(const TearSync&)            = delete;
     TearSync& operator=(const TearSync&) = delete;
 
     ~TearSync() override
@@ -30,8 +32,8 @@ public:
         if (service != ESP_OK && service != ESP_ERR_INVALID_STATE) return service;
         if (const auto status = gpio_set_intr_type(pin_, GPIO_INTR_POSEDGE); status != ESP_OK) return status;
         const auto status = gpio_isr_handler_add(pin_, Notify, this);
-        attached_ = status == ESP_OK;
-        sample_started_ = esp_timer_get_time();
+        attached_         = status == ESP_OK;
+        sample_started_   = esp_timer_get_time();
         return status;
     }
 
@@ -57,7 +59,7 @@ public:
     void Report()
     {
         if (!attached_) return;
-        const auto now = esp_timer_get_time();
+        const auto now  = esp_timer_get_time();
         const auto span = now - sample_started_;
         if (span < 1000000) return;
 
@@ -68,7 +70,7 @@ public:
                     waits ? wait_us_ / (1000.0 * waits) : 0.0,
                     transferred_ ? transfer_us_ / (1000.0 * transferred_) : 0.0);
         sample_started_ = now;
-        last_edges_ = edges;
+        last_edges_     = edges;
         matched_ = timeouts_ = transferred_ = 0;
         wait_us_ = transfer_us_ = 0;
     }
@@ -86,16 +88,16 @@ private:
     gpio_num_t pin_;
     StaticSemaphore_t storage_{};
     SemaphoreHandle_t signal_ = nullptr;
-    bool attached_ = false;
+    bool attached_            = false;
     std::atomic<uint32_t> edges_{0};
-    uint32_t last_edges_ = 0;
-    unsigned matched_ = 0;
-    unsigned timeouts_ = 0;
-    unsigned transferred_ = 0;
-    int64_t sample_started_ = 0;
+    uint32_t last_edges_      = 0;
+    unsigned matched_         = 0;
+    unsigned timeouts_        = 0;
+    unsigned transferred_     = 0;
+    int64_t sample_started_   = 0;
     int64_t transfer_started_ = 0;
-    int64_t wait_us_ = 0;
-    int64_t transfer_us_ = 0;
+    int64_t wait_us_          = 0;
+    int64_t transfer_us_      = 0;
 };
 
 }  // namespace display_probe

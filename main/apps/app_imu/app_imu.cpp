@@ -28,7 +28,6 @@ void AppImu::onOpen()
 
     _key_manager = std::make_unique<input::KeyManager>();
 
-
     _yaw           = 0.0f;
     _yaw_last_tick = GetHAL().millis();
 

@@ -20,10 +20,13 @@ public:
     WheelView(mcui::render::SoftwareRasterizer& rasterizer, const mcui::render::DisplayCaps& caps, int options);
     void record(mcui::render::Canvas& canvas, uint32_t now);
     bool startSpin(SpinDirection direction, uint32_t now);
-    bool isSpinning() const { return _spinning; }
+    bool isSpinning() const
+    {
+        return _spinning;
+    }
 
 private:
-    static constexpr int LabelWidth = 36;
+    static constexpr int LabelWidth  = 36;
     static constexpr int LabelHeight = 27;
     struct Sector {
         std::array<mcui::render::PointF, 4> points{};
@@ -40,12 +43,12 @@ private:
     std::vector<Sector> _sectors;
     std::vector<uint32_t> _vector_scratch;
     mcui::render::OwnedSurface _face;
-    bool _spinning = false;
-    float _rotation = 0.0f;
-    float _spin_start = 0.0f;
-    float _spin_target = 0.0f;
+    bool _spinning            = false;
+    float _rotation           = 0.0f;
+    float _spin_start         = 0.0f;
+    float _spin_target        = 0.0f;
     uint32_t _spin_started_at = 0;
-    uint32_t _spin_duration = 0;
+    uint32_t _spin_duration   = 0;
 };
 
 class LuckyWheelView {
@@ -55,9 +58,9 @@ public:
     void startSpin(SpinDirection direction);
 
 private:
-    static constexpr int StripRows = 16;
+    static constexpr int StripRows       = 16;
     static constexpr size_t CommandCount = 40;
-    static constexpr size_t HitCount = 2;
+    static constexpr size_t HitCount     = 2;
 
     bool drawSelection(mcui::render::Canvas& canvas, const mcui::core::InputEvent* input,
                        const mcui::core::GestureEvent* gesture, uint32_t dt);
@@ -66,12 +69,12 @@ private:
     const mcui::render::Rect _screen;
     mcui::core::GestureRecognizer _gesture;
     mcui::render::Point _position{};
-    bool _touch_down = false;
+    bool _touch_down       = false;
     bool _wait_for_release = true;
-    bool _needs_frame = true;
-    uint32_t _last_frame = 0;
-    uint32_t _frame = 0;
-    int _count_index = 0;
+    bool _needs_frame      = true;
+    uint32_t _last_frame   = 0;
+    uint32_t _frame        = 0;
+    int _count_index       = 0;
     mcui::kit::RollerState _roller{};
     std::array<mcui::core::WidgetStateSlot, HitCount> _slots{};
     mcui::core::UiStateStore _state;

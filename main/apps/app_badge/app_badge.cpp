@@ -25,7 +25,7 @@ void AppBadge::onOpen()
 {
     mclog::tagInfo(getAppInfo().name, "on open");
     _key_manager = std::make_unique<input::KeyManager>();
-    _badge_view = std::make_unique<view::BadgeView>();
+    _badge_view  = std::make_unique<view::BadgeView>();
     _badge_view->loadImage();
 }
 
@@ -46,9 +46,7 @@ void AppBadge::onRunning()
     if (_badge_view->update()) {
         mclog::info("start badge edit mode");
         _badge_view->showEditorMessage("");
-        GetHAL().startBadgeEditModeViaAp([&](std::string_view message) {
-            _badge_view->showEditorMessage(message);
-        });
+        GetHAL().startBadgeEditModeViaAp([&](std::string_view message) { _badge_view->showEditorMessage(message); });
         _badge_view->loadImage();
     }
 }

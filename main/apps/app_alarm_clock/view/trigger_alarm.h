@@ -21,7 +21,7 @@ public:
 
 private:
     static constexpr int16_t StripRows = 16;
-    static constexpr int CommandCount = 5;
+    static constexpr int CommandCount  = 5;
 
     void render();
 
@@ -30,10 +30,10 @@ private:
     std::array<char, 8> _time{};
     mcui::core::WidgetStateSlot _button{};
     mcui::render::Point _position{};
-    uint32_t _last_update = 0;
-    int _press_ms = 0;
+    uint32_t _last_update     = 0;
+    int _press_ms             = 0;
     bool _waiting_for_release = false;
-    bool _touch_down = false;
+    bool _touch_down          = false;
 
     std::vector<uint16_t> _strip;
     std::array<mcui::render::DrawCmd, CommandCount> _commands{};

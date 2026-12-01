@@ -39,20 +39,20 @@ private:
     LauncherMotion _carousel;
     mcui::core::SpringState _status_y;
 
-    Gesture _gesture   = Gesture::None;
-    int _down_x        = 0;
-    int _down_y        = 0;
-    int _touch_x       = 0;
-    int _touch_y       = 0;
+    Gesture _gesture     = Gesture::None;
+    int _down_x          = 0;
+    int _down_y          = 0;
+    int _touch_x         = 0;
+    int _touch_y         = 0;
     uint32_t _pressed_at = 0;
-    float _drag_offset = 0;
+    float _drag_offset   = 0;
 
     bool _intro_pending;
-    bool _status_visible = false;
-    bool _charging       = false;
+    bool _status_visible           = false;
+    bool _charging                 = false;
     stopwatch::WifiMode _wifi_mode = stopwatch::WifiMode::Off;
-    int _battery_level   = 0;
-    int _clock_minute    = 0;
+    int _battery_level             = 0;
+    int _clock_minute              = 0;
     uint32_t _opened_at;
     uint32_t _last_status_poll;
     uint32_t _last_status_animation;
@@ -70,7 +70,7 @@ private:
     LauncherProfile _profile;
     bool _profiling_started = false;
     uint32_t _phase_started = 0;
-    unsigned _profile_step = 0;
+    unsigned _profile_step  = 0;
     void update_profile(uint32_t now);
 #endif
     mcui::render::Compositor _compositor;

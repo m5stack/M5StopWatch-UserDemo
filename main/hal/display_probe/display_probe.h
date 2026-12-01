@@ -13,24 +13,28 @@ namespace display_probe {
 
 class DisplayProbe {
 public:
-    DisplayProbe(mcui::render::IDisplayBackend& backend, ProbeClock clock,
-                 mcui::render::Surface first, mcui::render::Surface second = {})
-        : clock_(clock), started_(clock()), window_start_(started_), backend_(backend, clock),
+    DisplayProbe(mcui::render::IDisplayBackend& backend, ProbeClock clock, mcui::render::Surface first,
+                 mcui::render::Surface second = {})
+        : clock_(clock),
+          started_(clock()),
+          window_start_(started_),
+          backend_(backend, clock),
           screen_{0, 0, backend.Caps().width, backend.Caps().height},
           list_(current_.data(), current_.size()),
-          compositor_(backend_, rasterizer_, {.mode = mcui::render::RenderMode::kPartialStrip,
-                                              .primary_surface = first,
-                                              .secondary_surface = second,
-                                              .prev_cmd_storage = previous_.data(),
-                                              .prev_cmd_capacity = previous_.size()})
+          compositor_(backend_, rasterizer_,
+                      {.mode              = mcui::render::RenderMode::kPartialStrip,
+                       .primary_surface   = first,
+                       .secondary_surface = second,
+                       .prev_cmd_storage  = previous_.data(),
+                       .prev_cmd_capacity = previous_.size()})
     {
     }
 
     bool Update()
     {
         using mcui::render::RenderStatus;
-        const auto now = clock_();
-        const auto ms = (now - started_) / 1000;
+        const auto now   = clock_();
+        const auto ms    = (now - started_) / 1000;
         const auto phase = static_cast<unsigned>((ms / 3000) % PhaseNames.size());
         if (phase != phase_) {
             phase_ = phase;
@@ -40,7 +44,7 @@ public:
         backend_.Reset();
         if (!DrawScene(ms)) return false;
         const auto stats = compositor_.RenderFrame(list_);
-        const auto end = clock_();
+        const auto end   = clock_();
         if (stats.status == RenderStatus::kOk) {
             ++window_.presented;
             window_.full += stats.full_frame;
@@ -66,11 +70,11 @@ private:
     inline static constexpr std::array PhaseNames{"static", "local", "full"};
 
     struct Window {
-        unsigned presented = 0;
-        unsigned idle = 0;
-        unsigned full = 0;
-        uint64_t render_us = 0;
-        uint64_t display_us = 0;
+        unsigned presented    = 0;
+        unsigned idle         = 0;
+        unsigned full         = 0;
+        uint64_t render_us    = 0;
+        uint64_t display_us   = 0;
         uint64_t dirty_pixels = 0;
         uint64_t pushed_bytes = 0;
     };
@@ -79,15 +83,15 @@ private:
     {
         using namespace mcui::render;
         const auto center = static_cast<int16_t>(screen_.width / 2);
-        unsigned step = 0;
-        auto backdrop = Color::FromHex(0x111923);
+        unsigned step     = 0;
+        auto backdrop     = Color::FromHex(0x111923);
         if (phase_ == 1) {
             step = static_cast<unsigned>((ms / 10) % 192);
         } else if (phase_ == 2) {
-            step = full_animation_step_++;
-            const auto ramp = step % 22;
+            step             = full_animation_step_++;
+            const auto ramp  = step % 22;
             const auto level = ramp <= 11 ? ramp : 22 - ramp;
-            backdrop = Color{24, static_cast<uint8_t>(32 + 4 * level), 72};
+            backdrop         = Color{24, static_cast<uint8_t>(32 + 4 * level), 72};
         }
         const auto marker = static_cast<int16_t>(center - 96 + static_cast<int>(step % 192));
 
@@ -104,18 +108,18 @@ private:
     void ResetWindow(uint64_t time)
     {
         window_start_ = time;
-        window_ = {};
+        window_       = {};
     }
 
     void Report(uint64_t span) const
     {
         const double count = window_.presented == 0 ? 1.0 : window_.presented;
-        std::printf("display_probe phase=%s presented_fps=%.1f frames=%u full_frames=%u idle=%u render_ms=%.3f "
-                    "display_cpu_ms=%.3f dirty_pixels=%.1f pushed_bytes=%.1f\n",
-                    PhaseNames[phase_], 1000000.0 * window_.presented / span, window_.presented,
-                    window_.full, window_.idle, window_.render_us / count / 1000.0,
-                    window_.display_us / count / 1000.0, window_.dirty_pixels / count,
-                    window_.pushed_bytes / count);
+        std::printf(
+            "display_probe phase=%s presented_fps=%.1f frames=%u full_frames=%u idle=%u render_ms=%.3f "
+            "display_cpu_ms=%.3f dirty_pixels=%.1f pushed_bytes=%.1f\n",
+            PhaseNames[phase_], 1000000.0 * window_.presented / span, window_.presented, window_.full, window_.idle,
+            window_.render_us / count / 1000.0, window_.display_us / count / 1000.0, window_.dirty_pixels / count,
+            window_.pushed_bytes / count);
     }
 
     ProbeClock clock_;
@@ -128,7 +132,7 @@ private:
     mcui::render::SoftwareRasterizer rasterizer_;
     mcui::render::DisplayList list_;
     mcui::render::Compositor compositor_;
-    unsigned phase_ = 0;
+    unsigned phase_               = 0;
     unsigned full_animation_step_ = 0;
     Window window_{};
 };

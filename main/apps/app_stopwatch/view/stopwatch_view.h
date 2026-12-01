@@ -20,21 +20,21 @@ public:
     void update();
 
 private:
-    using Rect = mcui::render::Rect;
+    using Rect  = mcui::render::Rect;
     using Point = mcui::render::Point;
 
     enum class TouchTarget { None, Left, Right, Laps };
 
     struct TouchFeedback {
-        float initial = 0;
+        float initial       = 0;
         uint32_t changed_at = 0;
-        bool pressed = false;
+        bool pressed        = false;
 
         float value(uint32_t now) const;
         void set_pressed(bool next, uint32_t now);
     };
 
-    static constexpr int16_t StripRows = 16;
+    static constexpr int16_t StripRows      = 16;
     static constexpr size_t CommandCapacity = 40;
 
     model::Stopwatch _stopwatch;
@@ -43,16 +43,16 @@ private:
     mcui::core::SpringState _right_press;
     TouchFeedback _left_touch;
     TouchFeedback _right_touch;
-    TouchTarget _touch_target = TouchTarget::None;
-    bool _touch_down = false;
+    TouchTarget _touch_target  = TouchTarget::None;
+    bool _touch_down           = false;
     bool _touch_button_pressed = false;
     Point _touch_start{};
-    int _touch_last_y = 0;
-    float _scroll_velocity = 0;
+    int _touch_last_y         = 0;
+    float _scroll_velocity    = 0;
     uint32_t _touch_motion_at = 0;
-    uint32_t _last_update = 0;
+    uint32_t _last_update     = 0;
     uint32_t _last_clock_poll = 0;
-    int _minute = 0;
+    int _minute               = 0;
 
     const mcui::render::DisplayCaps _caps;
     std::vector<uint16_t> _strip;

@@ -5,10 +5,10 @@
 
 namespace display_probe {
 
-inline constexpr int16_t ScreenHeight = 466;
-inline constexpr int16_t PanelWidth = 468;
+inline constexpr int16_t ScreenHeight   = 466;
+inline constexpr int16_t PanelWidth     = 468;
 inline constexpr int16_t SimulatorWidth = 466;
-inline constexpr int16_t StripRows = 32;
+inline constexpr int16_t StripRows      = 32;
 
 class RoundScreenMask final : public mcui::render::IMaskSpanProvider {
 public:

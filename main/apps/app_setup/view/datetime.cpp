@@ -18,10 +18,10 @@ using namespace mcui::kit;
 using namespace mcui::render;
 
 constexpr int16_t RollerHeight = 164;
-constexpr int16_t RowHeight = 46;
-constexpr int16_t PreviewTop = 100;
-constexpr int ConfirmTop = 341;
-constexpr auto White = Color::FromHex(0xffffff);
+constexpr int16_t RowHeight    = 46;
+constexpr int16_t PreviewTop   = 100;
+constexpr int ConfirmTop       = 341;
+constexpr auto White           = Color::FromHex(0xffffff);
 constexpr SpringConfig PreviewSpring{.stiffness = 360.0f, .damping = 30.0f, .rest_epsilon = 0.01f};
 
 int wrappedRow(int64_t row, int count)
@@ -52,12 +52,11 @@ constexpr auto labelPointers(const std::array<std::array<char, Width>, Count>& l
 }
 
 constexpr auto NumberLabels = numberLabels<60, 2>(0);
-constexpr auto YearLabels = numberLabels<100, 4>(2000);
-constexpr auto Numbers = labelPointers(NumberLabels);
-constexpr auto Years = labelPointers(YearLabels);
+constexpr auto YearLabels   = numberLabels<100, 4>(2000);
+constexpr auto Numbers      = labelPointers(NumberLabels);
+constexpr auto Years        = labelPointers(YearLabels);
 
-void centerText(Canvas& canvas, uint32_t id, int center_x, int y, const char* text, const BitmapFont& font,
-                Color color)
+void centerText(Canvas& canvas, uint32_t id, int center_x, int y, const char* text, const BitmapFont& font, Color color)
 {
     const auto metrics = font.MeasureText(text, std::strlen(text));
     canvas.Text(id, {int16_t(center_x - metrics.width / 2), int16_t(y)}, text, font, color);
@@ -73,27 +72,26 @@ bool SettingsView::isDateTime() const
 bool SettingsView::dateTimeAnimating() const
 {
     if (!isDateTime()) return false;
-    const bool roller_animating = std::any_of(_rollers.begin(), _rollers.end(), [](const RollerState& state) {
-        return state.IsActive() && !state.dragging;
-    });
+    const bool roller_animating = std::any_of(
+        _rollers.begin(), _rollers.end(), [](const RollerState& state) { return state.IsActive() && !state.dragging; });
     return roller_animating ||
            (!_date_time_save_failed && std::any_of(_date_time_preview.begin(), _date_time_preview.end(),
-                                                  [](const NumberFlowState& state) { return state.IsActive(); }));
+                                                   [](const NumberFlowState& state) { return state.IsActive(); }));
 }
 
 void SettingsView::openDateTime(Action action)
 {
-    _rollers = {};
-    _date_time_preview = {};
+    _rollers               = {};
+    _date_time_preview     = {};
     _date_time_save_failed = false;
-    auto& hal = GetHAL();
+    auto& hal              = GetHAL();
     if (action == Action::SetTime) {
         auto time = hal.getTimeHms();
         if (!time.isValid()) time = {};
         _date_time_values = {time.hour, time.minute, time.second};
         open(Page::Time);
     } else {
-        const auto date = hal.getDateYmd();
+        const auto date   = hal.getDateYmd();
         _date_time_values = {std::clamp(int(date.year) - 2000, 0, 99), std::clamp(int(date.month) - 1, 0, 11),
                              std::max(0, int(date.day) - 1)};
         clampDateDay();
@@ -109,7 +107,7 @@ DateYmd SettingsView::selectedDate() const
 
 void SettingsView::clampDateDay()
 {
-    const auto date = selectedDate();
+    const auto date      = selectedDate();
     _date_time_values[2] = std::clamp(_date_time_values[2], 0, DateYmd::daysInMonth(date.year, date.month) - 1);
 }
 
@@ -118,7 +116,7 @@ void SettingsView::settleDateTime()
     const auto settle = [&](size_t column, int options) {
         auto& state = _rollers[column];
         if (!state.IsActive()) return;
-        const auto row = state.has_target ? state.target_row : std::llround(state.visual_offset / RowHeight);
+        const auto row            = state.has_target ? state.target_row : std::llround(state.visual_offset / RowHeight);
         _date_time_values[column] = wrappedRow(row, options);
         state.SnapTo(_date_time_values[column], RowHeight);
     };
@@ -136,23 +134,21 @@ void SettingsView::settleDateTime()
     }
 }
 
-void SettingsView::drawDateTimeRoller(Canvas& canvas, WidgetId id, const Rect& bounds,
-                                      const RollerProps& props, const RollerResult& result,
-                                      const Theme&, void*)
+void SettingsView::drawDateTimeRoller(Canvas& canvas, WidgetId id, const Rect& bounds, const RollerProps& props,
+                                      const RollerResult& result, const Theme&, void*)
 {
     canvas.RoundRect(SubDrawId(id, 0), bounds, 52, Color::FromHex(0x343434));
     const int center_y = bounds.y + bounds.height / 2;
     const int center_x = bounds.x + bounds.width / 2;
-    canvas.FillRect(SubDrawId(id, 1), {bounds.x, int16_t(center_y - 23), bounds.width, 47},
-                    Color::FromHex(0x696969));
+    canvas.FillRect(SubDrawId(id, 1), {bounds.x, int16_t(center_y - 23), bounds.width, 47}, Color::FromHex(0x696969));
 
     const int count = int(props.option_count);
-    const int row = int(std::floor(result.visual_index));
+    const int row   = int(std::floor(result.visual_index));
     canvas.PushClip(bounds);
     for (int offset = -2; offset <= 3; ++offset) {
         const int index = wrappedRow(row + offset, count);
-        const int y = center_y + std::lround((row + offset - result.visual_index) * props.item_height) -
-                      UiMontserrat28.line_height / 2;
+        const int y     = center_y + std::lround((row + offset - result.visual_index) * props.item_height) -
+                          UiMontserrat28.line_height / 2;
         if (y + UiMontserrat28.line_height <= bounds.y || y >= bounds.Bottom()) continue;
         centerText(canvas, SubDrawId(id, 4 + offset), center_x, y, props.options[index], UiMontserrat28, White);
     }
@@ -162,17 +158,17 @@ void SettingsView::drawDateTimeRoller(Canvas& canvas, WidgetId id, const Rect& b
 void SettingsView::drawDateTimePreview(Canvas& canvas, const std::array<int, 3>& indices, uint32_t dt)
 {
     const bool time_page = _page == Page::Time;
-    const int center_x = _caps.width / 2;
+    const int center_x   = _caps.width / 2;
     if (_date_time_save_failed) {
         centerText(canvas, 2, center_x, PreviewTop, "Save failed", SettingsDateFont, Color::FromHex(0xff7777));
         return;
     }
 
-    const auto values = time_page ? indices : std::array{2000 + indices[0], 1 + indices[1], 1 + indices[2]};
-    const char* separator = time_page ? ":" : "-";
-    const size_t fields = _page == Page::YearMonth ? 2 : 3;
+    const auto values            = time_page ? indices : std::array{2000 + indices[0], 1 + indices[1], 1 + indices[2]};
+    const char* separator        = time_page ? ":" : "-";
+    const size_t fields          = _page == Page::YearMonth ? 2 : 3;
     const uint8_t leading_digits = time_page ? 2 : 4;
-    const int digit_width = [] {
+    const int digit_width        = [] {
         int width = 0;
         for (char c = '0'; c <= '9'; ++c) {
             width = std::max(width, int(SettingsDateFont.MeasureText(&c, 1).width));
@@ -180,42 +176,59 @@ void SettingsView::drawDateTimePreview(Canvas& canvas, const std::array<int, 3>&
         return width;
     }();
     const int separator_width = SettingsDateFont.MeasureText(separator, 1).width;
-    const int16_t width = leading_digits * digit_width + int(fields - 1) * (2 * digit_width + separator_width);
-    const int16_t height = SettingsDateFont.line_height;
-    const Theme theme{.text_primary = Color::FromHex(0x9a9a9a), .title_font = &SettingsDateFont,
-                      .title_scale = 1, .gap = 0, .animate_widgets = true};
-    PageBuilder preview({.canvas = &canvas, .viewport = {int16_t(center_x - width / 2), PreviewTop, width, height},
-                         .dt_ms = dt, .theme = &theme});
+    const int16_t width       = leading_digits * digit_width + int(fields - 1) * (2 * digit_width + separator_width);
+    const int16_t height      = SettingsDateFont.line_height;
+    const Theme theme{.text_primary    = Color::FromHex(0x9a9a9a),
+                      .title_font      = &SettingsDateFont,
+                      .title_scale     = 1,
+                      .gap             = 0,
+                      .animate_widgets = true};
+    PageBuilder preview({.canvas   = &canvas,
+                         .viewport = {int16_t(center_x - width / 2), PreviewTop, width, height},
+                         .dt_ms    = dt,
+                         .theme    = &theme});
     preview.HStack({.gap = 0, .height = height}, [&] {
         for (size_t field = 0; field < fields; ++field) {
-            const uint8_t digits = field == 0 ? leading_digits : 2;
-            const bool has_separator = field + 1 < fields;
+            const uint8_t digits      = field == 0 ? leading_digits : 2;
+            const bool has_separator  = field + 1 < fields;
             const int16_t field_width = digits * digit_width + (has_separator ? separator_width : 0);
-            preview.NumberFlow({.id = WidgetId(40 + field), .value = double(values[field]),
-                                .min_integer_digits = digits, .suffix = has_separator ? separator : nullptr,
-                                .stagger_ms = 0, .spring = PreviewSpring, .state = &_date_time_preview[field],
-                                .width = field_width, .height = height});
+            preview.NumberFlow({.id                 = WidgetId(40 + field),
+                                .value              = double(values[field]),
+                                .min_integer_digits = digits,
+                                .suffix             = has_separator ? separator : nullptr,
+                                .stagger_ms         = 0,
+                                .spring             = PreviewSpring,
+                                .state              = &_date_time_preview[field],
+                                .width              = field_width,
+                                .height             = height});
         }
     });
 }
 
 void SettingsView::drawDateTime(PageBuilder& page, Canvas& canvas, uint32_t dt)
 {
-    const bool time_page = _page == Page::Time;
+    const bool time_page  = _page == Page::Time;
     const bool year_month = _page == Page::YearMonth;
-    const int center_x = _caps.width / 2;
-    const int roller_top = _caps.height / 2 - RollerHeight / 2 - (time_page ? 13 : 8);
-    const auto before = _date_time_values;
-    auto preview_indices = before;
-    const auto roller = [&](size_t column, const char* const* options, size_t count, int16_t width) {
-        auto& state = _rollers[column];
-        const auto result = page.Roller({.id = WidgetId(30 + column), .options = options, .option_count = count,
-                                         .selected = Binding<int>::FromPointer(&_date_time_values[column]),
-                                         .state = &state, .visible_rows = 3, .item_height = RowHeight,
-                                         .loop = true, .width = width, .height = RollerHeight});
+    const int center_x    = _caps.width / 2;
+    const int roller_top  = _caps.height / 2 - RollerHeight / 2 - (time_page ? 13 : 8);
+    const auto before     = _date_time_values;
+    auto preview_indices  = before;
+    const auto roller     = [&](size_t column, const char* const* options, size_t count, int16_t width) {
+        auto& state       = _rollers[column];
+        const auto result = page.Roller({.id           = WidgetId(30 + column),
+                                         .options      = options,
+                                         .option_count = count,
+                                         .selected     = Binding<int>::FromPointer(&_date_time_values[column]),
+                                         .state        = &state,
+                                         .visible_rows = 3,
+                                         .item_height  = RowHeight,
+                                         .loop         = true,
+                                         .width        = width,
+                                         .height       = RollerHeight});
         // Follow the centered row during drag and coast. Roller commits tap and snap targets.
         preview_indices[column] = state.IsActive() && !state.has_target
-            ? wrappedRow(std::llround(result.visual_index), int(count)) : result.selected;
+                                      ? wrappedRow(std::llround(result.visual_index), int(count))
+                                      : result.selected;
     };
 
     page.Spacer(roller_top);
@@ -251,15 +264,15 @@ void SettingsView::drawDateTime(PageBuilder& page, Canvas& canvas, uint32_t dt)
         open(Page::Day);
         return;
     }
-    auto& hal = GetHAL();
-    const bool saved = time_page
-        ? hal.setTimeHms({uint8_t(_date_time_values[0]), uint8_t(_date_time_values[1]), uint8_t(_date_time_values[2])})
-        : hal.setDateYmd(selectedDate());
+    auto& hal        = GetHAL();
+    const bool saved = time_page ? hal.setTimeHms({uint8_t(_date_time_values[0]), uint8_t(_date_time_values[1]),
+                                                   uint8_t(_date_time_values[2])})
+                                 : hal.setDateYmd(selectedDate());
     if (saved) {
         open(Page::Menu);
     } else {
         _date_time_save_failed = true;
-        _needs_frame = true;
+        _needs_frame           = true;
     }
 }
 

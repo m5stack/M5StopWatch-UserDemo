@@ -49,10 +49,10 @@ LauncherView::LauncherView(std::vector<mooncake::AppProps_t> apps, int lastAppId
 #else
       _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
 #endif
-                  {.mode = mcui::render::RenderMode::kPartialStrip,
-                   .primary_surface = {_strip.data(), _display_caps.width, StripRows, _display_caps.width,
-                                       _display_caps.format},
-                   .prev_cmd_storage = _previous_commands.data(),
+                  {.mode              = mcui::render::RenderMode::kPartialStrip,
+                   .primary_surface   = {_strip.data(), _display_caps.width, StripRows, _display_caps.width,
+                                         _display_caps.format},
+                   .prev_cmd_storage  = _previous_commands.data(),
                    .prev_cmd_capacity = _previous_commands.size()})
 {
     const auto last_app =
@@ -65,8 +65,8 @@ LauncherView::LauncherView(std::vector<mooncake::AppProps_t> apps, int lastAppId
 
 #ifdef STOPWATCH_LAUNCHER_PROFILE
     _battery_level = 66;
-    _charging = true;
-    _clock_minute = 516;
+    _charging      = true;
+    _clock_minute  = 516;
 #endif
     render();
 }
@@ -85,7 +85,7 @@ void LauncherView::snap(int step, float release_velocity)
     }
 
     const float current = _carousel.value();
-    _page = wrap(_page + step);
+    _page               = wrap(_page + step);
     _carousel.settle(current - step * IconStep, release_velocity);
 }
 
@@ -129,10 +129,10 @@ int LauncherView::update_touch(uint32_t now, int x, int y, bool touching)
         _touch_x = x;
         _touch_y = y;
         if (_gesture == Gesture::None) {
-            _down_x  = _touch_x;
-            _down_y  = _touch_y;
+            _down_x     = _touch_x;
+            _down_y     = _touch_y;
             _pressed_at = now;
-            _gesture = Gesture::Undecided;
+            _gesture    = Gesture::Undecided;
         }
 
         const int dx = _touch_x - _down_x;
@@ -226,12 +226,12 @@ void LauncherView::update_status(uint32_t now)
 void LauncherView::update_profile(uint32_t now)
 {
     constexpr const char* Phases[] = {"idle", "status-in", "status-out", "carousel", "drag"};
-    constexpr unsigned Rounds = 4;
-    constexpr unsigned DragPhase = 4;
-    constexpr unsigned PhaseCount = std::size(Phases);
+    constexpr unsigned Rounds      = 4;
+    constexpr unsigned DragPhase   = 4;
+    constexpr unsigned PhaseCount  = std::size(Phases);
     if (_profile_step == Rounds * PhaseCount) return;
     if (!_profiling_started) {
-        _phase_started = now;
+        _phase_started     = now;
         _profiling_started = true;
         _profile.BeginPhase();
         std::puts("launcher_perf begin drag=1");
@@ -253,14 +253,21 @@ void LauncherView::update_profile(uint32_t now)
         }
         now = _phase_started = GetHAL().millis();
         _carousel.update(now);
-    _status_y.Step(now - _last_status_animation, LauncherStatusSpring);
-    _last_status_animation = now;
+        _status_y.Step(now - _last_status_animation, LauncherStatusSpring);
+        _last_status_animation = now;
         _profile.BeginPhase();
         switch (_profile_step % PhaseCount) {
-            case 1: show_status(_phase_started, 6000); break;
-            case 2: hide_status(); break;
-            case 3: snap(_page == 0 ? 1 : -1); break;
-            default: break;
+            case 1:
+                show_status(_phase_started, 6000);
+                break;
+            case 2:
+                hide_status();
+                break;
+            case 3:
+                snap(_page == 0 ? 1 : -1);
+                break;
+            default:
+                break;
         }
     }
     if (_profile_step % PhaseCount == DragPhase) {
@@ -276,27 +283,28 @@ void LauncherView::render()
     _profile.backend.Reset();
 #endif
     const int scroll = std::lround(_carousel.value());
-    const int step = std::lround(static_cast<float>(scroll) / IconStep);
-    const int page = _apps.empty() ? 0 : wrap(_page + step);
+    const int step   = std::lround(static_cast<float>(scroll) / IconStep);
+    const int page   = _apps.empty() ? 0 : wrap(_page + step);
 
     _display_list.Clear();
     const mcui::render::Rect screen{0, 0, _display_caps.width, _display_caps.height};
     _clock_surface.Update(_rasterizer, screen, _clock_minute, _display_caps.format);
     mcui::render::Canvas canvas(_display_list, screen);
-    draw_launcher_scene(canvas, screen, {
-        .apps = _apps,
-        .page = page,
-        .offset = scroll - step * IconStep,
-        .minute = _clock_minute,
-        .status_y = launcher_status_y(_status_y.value),
-        .battery_level = _battery_level,
-        .charging = _charging,
-        .wifi = _wifi_mode,
-        .clock_surface = &_clock_surface,
-    });
+    draw_launcher_scene(canvas, screen,
+                        {
+                            .apps          = _apps,
+                            .page          = page,
+                            .offset        = scroll - step * IconStep,
+                            .minute        = _clock_minute,
+                            .status_y      = launcher_status_y(_status_y.value),
+                            .battery_level = _battery_level,
+                            .charging      = _charging,
+                            .wifi          = _wifi_mode,
+                            .clock_surface = &_clock_surface,
+                        });
 #ifdef STOPWATCH_LAUNCHER_PROFILE
     const auto recorded = launcher_profile_us();
-    const auto stats = _compositor.RenderFrame(_display_list);
+    const auto stats    = _compositor.RenderFrame(_display_list);
     _profile.Record(stats, profile_start, recorded, launcher_profile_us());
 #else
     _compositor.RenderFrame(_display_list);

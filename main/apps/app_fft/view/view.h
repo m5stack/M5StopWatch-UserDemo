@@ -17,17 +17,17 @@ namespace view {
 class FftView {
 public:
     static constexpr std::size_t BandCount = 20;
-    using SpectrumBands = std::array<float, BandCount>;
+    using SpectrumBands                    = std::array<float, BandCount>;
 
     FftView();
     void update(const SpectrumBands& bands, float peak_frequency_hz);
 
 private:
     static constexpr std::size_t ReducedBandCount = 4;
-    static constexpr std::size_t CommandCount = BandCount * 2 + 4;
-    static constexpr int StripRows = 16;
-    static constexpr int DiscSize = 137;
-    static constexpr int RestRadius = 82;
+    static constexpr std::size_t CommandCount     = BandCount * 2 + 4;
+    static constexpr int StripRows                = 16;
+    static constexpr int DiscSize                 = 137;
+    static constexpr int RestRadius               = 82;
 
     void updateReducedBands();
     void updateMotion();
@@ -37,18 +37,18 @@ private:
     SpectrumBands _display_bands{};
     std::array<float, ReducedBandCount> _reduced_bands{};
     std::array<int, BandCount> _radii;
-    int _rotation = 0;
+    int _rotation          = 0;
     std::size_t _variation = 0;
-    int _bass_hits = 0;
-    int _bass_cooldown = 0;
-    float _blend = 0.0f;
-    float _disc_scale = 1.0f;
-    int _disc_size = DiscSize;
+    int _bass_hits         = 0;
+    int _bass_cooldown     = 0;
+    float _blend           = 0.0f;
+    float _disc_scale      = 1.0f;
+    int _disc_size         = DiscSize;
     std::array<char, 16> _frequency{};
-    bool _show_labels = true;
-    bool _touch_down = false;
-    bool _redraw_spectrum = false;
-    bool _needs_frame = true;
+    bool _show_labels       = true;
+    bool _touch_down        = false;
+    bool _redraw_spectrum   = false;
+    bool _needs_frame       = true;
     uint32_t _last_frame_ms = 0;
 
     const mcui::render::DisplayCaps _caps;

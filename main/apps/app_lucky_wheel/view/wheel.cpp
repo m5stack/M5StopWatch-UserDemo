@@ -21,23 +21,23 @@ namespace view {
 namespace {
 
 using namespace mcui::render;
-constexpr float RadiansPerDegree = std::numbers::pi_v<float> / 180.0f;
-constexpr int SectorReach = 520;  // Covers the viewport even midway between two vertices 90° apart.
-constexpr int LabelTop = 180;
+constexpr float RadiansPerDegree     = std::numbers::pi_v<float> / 180.0f;
+constexpr int SectorReach            = 520;  // Covers the viewport even midway between two vertices 90° apart.
+constexpr int LabelTop               = 180;
 constexpr size_t PointerScratchWords = 1024;
-constexpr int SpinMinimumMs = 2400;
-constexpr int SpinMaximumMs = 3600;
-constexpr int SpinMinimumTurns = 4;
-constexpr int SpinMaximumTurns = 7;
-constexpr float SectorEdgeSafeRatio = 0.22f;
-constexpr float SectorEdgeSafeMax = 8.0f;
-constexpr auto Background = Color::FromHex(0x202020);
+constexpr int SpinMinimumMs          = 2400;
+constexpr int SpinMaximumMs          = 3600;
+constexpr int SpinMinimumTurns       = 4;
+constexpr int SpinMaximumTurns       = 7;
+constexpr float SectorEdgeSafeRatio  = 0.22f;
+constexpr float SectorEdgeSafeMax    = 8.0f;
+constexpr auto Background            = Color::FromHex(0x202020);
 constexpr std::array SectorColors{
     Color::FromHex(0x4ad78c), Color::FromHex(0x7ac4f5), Color::FromHex(0xf4ca63),
     Color::FromHex(0xd194ea), Color::FromHex(0xff77a0),
 };
-constexpr PathVerb SectorVerbs[]{PathVerb::kMoveTo, PathVerb::kLineTo, PathVerb::kLineTo,
-                                  PathVerb::kLineTo, PathVerb::kClose};
+constexpr PathVerb SectorVerbs[]{PathVerb::kMoveTo, PathVerb::kLineTo, PathVerb::kLineTo, PathVerb::kLineTo,
+                                 PathVerb::kClose};
 
 #if defined(ESP_PLATFORM)
 class WheelAllocator final : public IAllocator {
@@ -48,7 +48,10 @@ public:
         return heap_caps_aligned_alloc(alignment, request.bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
 
-    void Deallocate(void* ptr, const AllocRequest&) override { heap_caps_free(ptr); }
+    void Deallocate(void* ptr, const AllocRequest&) override
+    {
+        heap_caps_free(ptr);
+    }
 };
 #else
 using WheelAllocator = StdHeapAllocator;
@@ -128,9 +131,9 @@ PointF sectorEdge(Point center, float degrees)
 
 Matrix2D rotateAbout(Point center, float degrees, float x, float y)
 {
-    return Matrix2D::Multiply(Matrix2D::Translate(center.x, center.y),
-                              Matrix2D::Multiply(Matrix2D::Rotate(degrees * RadiansPerDegree),
-                                                 Matrix2D::Translate(x, y)));
+    return Matrix2D::Multiply(
+        Matrix2D::Translate(center.x, center.y),
+        Matrix2D::Multiply(Matrix2D::Rotate(degrees * RadiansPerDegree), Matrix2D::Translate(x, y)));
 }
 
 Color labelColor(Color color)
@@ -142,8 +145,11 @@ Color labelColor(Color color)
 }  // namespace
 
 WheelView::WheelView(SoftwareRasterizer& rasterizer, const DisplayCaps& caps, int options)
-    : _screen{0, 0, caps.width, caps.height}, _center{int16_t(caps.width / 2), int16_t(caps.height / 2)},
-      _options(std::clamp(options, 2, 18)), _sectors(_options), _vector_scratch(8192)
+    : _screen{0, 0, caps.width, caps.height},
+      _center{int16_t(caps.width / 2), int16_t(caps.height / 2)},
+      _options(std::clamp(options, 2, 18)),
+      _sectors(_options),
+      _vector_scratch(8192)
 {
     static_assert(LauncherTitleFont.line_height == LabelHeight);
     const auto order = build_color_order(_options);
@@ -151,22 +157,21 @@ WheelView::WheelView(SoftwareRasterizer& rasterizer, const DisplayCaps& caps, in
     DisplayList label_list(&label_command, 1);
     const Rect label_bounds{0, 0, LabelWidth, LabelHeight};
     for (int i = 0; i < _options; ++i) {
-        auto& sector = _sectors[i];
-        const int start = 270 + 360 * i / _options;
-        const int end = 270 + 360 * (i + 1) / _options;
-        sector.color = SectorColors[order[i]];
-        sector.points = {PointF{float(_center.x), float(_center.y)}, sectorEdge(_center, start),
-                         sectorEdge(_center, (start + end) * 0.5f), sectorEdge(_center, end)};
+        auto& sector            = _sectors[i];
+        const int start         = 270 + 360 * i / _options;
+        const int end           = 270 + 360 * (i + 1) / _options;
+        sector.color            = SectorColors[order[i]];
+        sector.points           = {PointF{float(_center.x), float(_center.y)}, sectorEdge(_center, start),
+                                   sectorEdge(_center, (start + end) * 0.5f), sectorEdge(_center, end)};
         const int label_degrees = 180 + 360 * (2 * i + 1) / (2 * _options);
-        sector.label_transform = rotateAbout(_center, label_degrees, -LabelWidth / 2, LabelTop);
+        sector.label_transform  = rotateAbout(_center, label_degrees, -LabelWidth / 2, LabelTop);
 
         char number[12];
         std::snprintf(number, sizeof(number), "%d", i + 1);
         const auto size = LauncherTitleFont.MeasureText(number, sizeof(number));
         label_list.Clear();
         Canvas label(label_list, label_bounds);
-        label.Text(1, {int16_t((LabelWidth - size.width) / 2), 0}, number, LauncherTitleFont,
-                   Color::FromHex(0xffffff));
+        label.Text(1, {int16_t((LabelWidth - size.width) / 2), 0}, number, LauncherTitleFont, Color::FromHex(0xffffff));
         RenderToSurface(rasterizer, Surface::FromAlpha8(sector.label.data(), LabelWidth, LabelHeight, LabelWidth),
                         label_list);
     }
@@ -194,12 +199,13 @@ void WheelView::recordFace(Canvas& canvas) const
     canvas.FillRect(1, _screen, Background);
     for (int i = 0; i < _options; ++i) {
         const auto& sector = _sectors[i];
-        canvas.FillPath(2 + i, {SectorVerbs, sector.points.data(), std::size(SectorVerbs), uint16_t(sector.points.size())},
+        canvas.FillPath(2 + i,
+                        {SectorVerbs, sector.points.data(), std::size(SectorVerbs), uint16_t(sector.points.size())},
                         Paint::Solid(sector.color));
     }
     for (int i = 0; i < _options; ++i) {
         const auto& sector = _sectors[i];
-        const auto label = SurfaceView::FromAlpha8(sector.label.data(), LabelWidth, LabelHeight, LabelWidth);
+        const auto label   = SurfaceView::FromAlpha8(sector.label.data(), LabelWidth, LabelHeight, LabelWidth);
         canvas.AlphaMaskTransform(20 + i, label, sector.label_transform, labelColor(sector.color));
     }
 }
@@ -212,9 +218,9 @@ void WheelView::record(Canvas& canvas, uint32_t now)
             _rotation = normalize_degrees(_spin_target);
             _spinning = false;
         } else {
-            const float t = float(elapsed) / _spin_duration;
+            const float t        = float(elapsed) / _spin_duration;
             const float progress = 1 - std::pow(1 - t, 3);
-            _rotation = std::lerp(_spin_start, _spin_target, progress);
+            _rotation            = std::lerp(_spin_start, _spin_target, progress);
         }
     }
 
@@ -234,19 +240,19 @@ bool WheelView::startSpin(SpinDirection direction, uint32_t now)
     if (direction == SpinDirection::Random) {
         direction = random.integer(0, 1) == 0 ? SpinDirection::Counterclockwise : SpinDirection::Clockwise;
     }
-    const int sector = random.integer(0, _options - 1);
-    const int turns = random.integer(SpinMinimumTurns, SpinMaximumTurns);
-    const float width = 360.0f / _options;
-    const float center = width * (sector + 0.5f);
-    const float safe = std::min(SectorEdgeSafeMax, width * SectorEdgeSafeRatio);
+    const int sector       = random.integer(0, _options - 1);
+    const int turns        = random.integer(SpinMinimumTurns, SpinMaximumTurns);
+    const float width      = 360.0f / _options;
+    const float center     = width * (sector + 0.5f);
+    const float safe       = std::min(SectorEdgeSafeMax, width * SectorEdgeSafeRatio);
     const float half_range = width * 0.5f - safe;
-    const float offset = random.real(-half_range, half_range);
+    const float offset     = random.real(-half_range, half_range);
 
-    _spin_start = _rotation;
-    _spin_target = compute_signed_spin_target(_spin_start, center + offset, turns, direction);
+    _spin_start      = _rotation;
+    _spin_target     = compute_signed_spin_target(_spin_start, center + offset, turns, direction);
     _spin_started_at = now;
-    _spin_duration = random.integer(SpinMinimumMs, SpinMaximumMs);
-    _spinning = true;
+    _spin_duration   = random.integer(SpinMinimumMs, SpinMaximumMs);
+    _spinning        = true;
     return true;
 }
 

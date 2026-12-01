@@ -42,7 +42,9 @@ private:
 #endif
     }
 
-    Random() : _engine(seed()) {}
+    Random() : _engine(seed())
+    {
+    }
 
     std::mt19937 _engine;
     std::mutex _mutex;

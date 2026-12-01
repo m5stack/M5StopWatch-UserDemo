@@ -133,7 +133,10 @@ public:
     void beginDisplayFrame();
     void presentDisplayFrame();
     mcui::render::IDisplayBackend& getMooncakeDisplay();
-    void invalidateMooncakeFrame() { _mooncake_frame_overwritten = true; }
+    void invalidateMooncakeFrame()
+    {
+        _mooncake_frame_overwritten = true;
+    }
     // The foreground owner uses a consumed invalidation to cancel any pending touch.
     bool refreshMooncakeFrameIfNeeded(mcui::render::Compositor& compositor);
     void runDisplayProbe();
@@ -213,7 +216,7 @@ public:
     const ButtonConfig& getButtonConfig(bool loadFromSettings = false);
 
     /* ---------------------------------- Wi-Fi --------------------------------- */
-    using WifiMode = stopwatch::WifiMode;
+    using WifiMode   = stopwatch::WifiMode;
     using WifiStatus = stopwatch::WifiStatus;
     void setWifiEnabled(bool enabled, bool saveToSettings = true);
     bool isWifiEnabled(bool loadFromSettings = false);
@@ -227,17 +230,17 @@ public:
     bool shouldShowGuide();
 
 private:
-    bool _mooncake_frame_overwritten = false;
+    bool _mooncake_frame_overwritten             = false;
     static constexpr std::string_view SettingsNs = "system";
 
     struct TouchSample {
         TouchPoint point;
         input::TouchContacts contacts;
         uint32_t sampled_at = 0;
-        bool valid = false;
+        bool valid          = false;
     };
 
-    i2c_bus_handle_t _i2c_bus = nullptr;
+    i2c_bus_handle_t _i2c_bus        = nullptr;
     mutable portMUX_TYPE _input_lock = portMUX_INITIALIZER_UNLOCKED;
     TouchSample _touch_sample;
     ImuData _imu_data;

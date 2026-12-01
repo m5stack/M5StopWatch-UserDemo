@@ -7,12 +7,12 @@ namespace display_probe {
 
 class FullFrameSync {
 public:
-    virtual ~FullFrameSync() = default;
-    virtual void WaitForEdge() = 0;
+    virtual ~FullFrameSync()        = default;
+    virtual void WaitForEdge()      = 0;
     virtual void FrameTransferred() = 0;
 };
 
-template<typename Device>
+template <typename Device>
 class DmaStripBackend final : public mcui::render::IDisplayBackend {
 public:
     DmaStripBackend(Device& device, const RoundScreenMask& mask, const uint16_t* first, const uint16_t* second,
@@ -22,9 +22,12 @@ public:
         device_.setSwapBytes(false);
     }
 
-    DmaStripBackend(const DmaStripBackend&) = delete;
+    DmaStripBackend(const DmaStripBackend&)            = delete;
     DmaStripBackend& operator=(const DmaStripBackend&) = delete;
-    ~DmaStripBackend() override { Close(); }
+    ~DmaStripBackend() override
+    {
+        Close();
+    }
 
     mcui::render::DisplayCaps Caps() const override
     {
@@ -52,10 +55,9 @@ public:
         const auto* pixels = reinterpret_cast<const uint16_t*>(source.BytesData());
         const Rect screen{0, 0, PanelWidth, ScreenHeight};
         if (failed_ || !transaction_open_ || !screen.Contains(area) || area.height > StripRows ||
-            ((area.x | area.y | area.width | area.height) & 1) ||
-            !source.Valid() || source.format != PixelFormat::kRgb565Swapped ||
-            source.width != area.width || source.height != area.height ||
-            source.EffectiveStrideBytes() != area.width * 2 ||
+            ((area.x | area.y | area.width | area.height) & 1) || !source.Valid() ||
+            source.format != PixelFormat::kRgb565Swapped || source.width != area.width ||
+            source.height != area.height || source.EffectiveStrideBytes() != area.width * 2 ||
             (pixels != first_ && pixels != second_) || pixels == in_flight_) {
             failed_ = true;
             return;
@@ -63,7 +65,7 @@ public:
 
         if (wait_for_edge_) {
             sync_->WaitForEdge();
-            wait_for_edge_ = false;
+            wait_for_edge_      = false;
             synchronized_frame_ = true;
         }
         // The next CO5300 window waits for the previous transfer before changing CS.
@@ -81,7 +83,10 @@ public:
         if (transaction_open_ && (!in_flight_ || !device_.dmaBusy())) Close();
     }
 
-    bool Failed() const { return failed_; }
+    bool Failed() const
+    {
+        return failed_;
+    }
 
 private:
     void WaitPending()
@@ -109,10 +114,10 @@ private:
     const uint16_t* second_;
     FullFrameSync* sync_;
     const uint16_t* in_flight_ = nullptr;
-    bool transaction_open_ = false;
-    bool failed_ = false;
-    bool wait_for_edge_ = false;
-    bool synchronized_frame_ = false;
+    bool transaction_open_     = false;
+    bool failed_               = false;
+    bool wait_for_edge_        = false;
+    bool synchronized_frame_   = false;
 };
 
 }  // namespace display_probe

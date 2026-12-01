@@ -11,7 +11,7 @@
 
 namespace view {
 
-inline constexpr int StatusShownY = -17;
+inline constexpr int StatusShownY  = -17;
 inline constexpr int StatusHiddenY = -85;
 inline constexpr mcui::core::SpringConfig LauncherStatusSpring{
     .stiffness = 280.0F, .damping = 31.0F, .rest_epsilon = 0.1F};
@@ -24,9 +24,14 @@ inline int launcher_status_y(float value)
 
 class LauncherMotion {
 public:
-    explicit LauncherMotion(uint32_t now) : _last_step(now) {}
+    explicit LauncherMotion(uint32_t now) : _last_step(now)
+    {
+    }
 
-    float value() const { return _spring.value; }
+    float value() const
+    {
+        return _spring.value;
+    }
 
     void update(uint32_t now)
     {
@@ -40,7 +45,7 @@ public:
     {
         _spring.SnapTo(_spring.value);
         _last_drag_change = pressed_at;
-        _drag_velocity = 0;
+        _drag_velocity    = 0;
     }
 
     void drag_to(float position, uint32_t now)
@@ -49,9 +54,9 @@ public:
         if (displacement == 0) return;
 
         const float elapsed = std::max<uint32_t>(1, now - _last_drag_change);
-        const float speed = std::clamp(displacement * 1000 / elapsed, -MaxReleaseSpeed, MaxReleaseSpeed);
-        _drag_velocity = std::lerp(_drag_velocity, speed, elapsed / (elapsed + 20));
-        _last_drag_change = now;
+        const float speed   = std::clamp(displacement * 1000 / elapsed, -MaxReleaseSpeed, MaxReleaseSpeed);
+        _drag_velocity      = std::lerp(_drag_velocity, speed, elapsed / (elapsed + 20));
+        _last_drag_change   = now;
         _spring.SnapTo(position);
     }
 
@@ -66,7 +71,7 @@ public:
         _spring.SnapTo(position);
         if (position * release_velocity < 0) {
             const float limit = std::min(MaxReleaseSpeed, std::abs(position) * 12);
-            _spring.velocity = std::clamp(release_velocity, -limit, limit);
+            _spring.velocity  = std::clamp(release_velocity, -limit, limit);
         }
         _spring.SetTarget(0);
     }
@@ -78,7 +83,7 @@ private:
     mcui::core::SpringState _spring;
     uint32_t _last_step;
     uint32_t _last_drag_change = 0;
-    float _drag_velocity = 0;
+    float _drag_velocity       = 0;
 };
 
 }  // namespace view

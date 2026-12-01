@@ -37,12 +37,12 @@ void Hal::sample_imu()
 
     ImuData values;
     int available = 0;
-    const bool accel_read = bmi270_bmm150_sensor_acceleration_available(_imu_sensor, &available) == ESP_OK &&
-                            available > 0 && bmi270_bmm150_sensor_read_acceleration(
-                                _imu_sensor, &values.accelY, &values.accelX, &values.accelZ) == ESP_OK;
-    const bool gyro_read = bmi270_bmm150_sensor_gyroscope_available(_imu_sensor, &available) == ESP_OK &&
-                           available > 0 && bmi270_bmm150_sensor_read_gyroscope(
-                               _imu_sensor, &values.gyroY, &values.gyroX, &values.gyroZ) == ESP_OK;
+    const bool accel_read =
+        bmi270_bmm150_sensor_acceleration_available(_imu_sensor, &available) == ESP_OK && available > 0 &&
+        bmi270_bmm150_sensor_read_acceleration(_imu_sensor, &values.accelY, &values.accelX, &values.accelZ) == ESP_OK;
+    const bool gyro_read =
+        bmi270_bmm150_sensor_gyroscope_available(_imu_sensor, &available) == ESP_OK && available > 0 &&
+        bmi270_bmm150_sensor_read_gyroscope(_imu_sensor, &values.gyroY, &values.gyroX, &values.gyroZ) == ESP_OK;
     if (!accel_read && !gyro_read) return;
 
     portENTER_CRITICAL(&_input_lock);

@@ -37,8 +37,8 @@ class BigNumberWatchFace final : public WatchFace {
 public:
     bool record(Canvas& canvas, const WatchFaceFrame& frame) override
     {
-        const std::array values{frame.time.tm_hour / 10, frame.time.tm_hour % 10,
-                                frame.time.tm_min / 10, frame.time.tm_min % 10};
+        const std::array values{frame.time.tm_hour / 10, frame.time.tm_hour % 10, frame.time.tm_min / 10,
+                                frame.time.tm_min % 10};
         canvas.FillRect(1, frame.screen, Color::FromHex(0x000000));
         for (size_t i = 0; i < values.size(); ++i) {
             const auto& image = Digits[values[i]];

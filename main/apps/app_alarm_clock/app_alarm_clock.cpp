@@ -29,7 +29,7 @@ void AppAlarmClock::onCreate()
     }
 
     _alarm_clock->setTriggerCallback([](const model::AlarmClock::Time24& time) {
-        auto& hal = GetHAL();
+        auto& hal         = GetHAL();
         auto trigger_view = std::make_unique<view::AlarmTriggerView>(time);
 
         hal.startAlarm();

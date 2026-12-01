@@ -11,15 +11,15 @@
 
 namespace {
 
-constexpr uint32_t TouchMaxAgeMs = 50;
+constexpr uint32_t TouchMaxAgeMs       = 50;
 constexpr uint32_t InputPollIntervalMs = 8;
 
 }  // namespace
 
 void Hal::input_sampler_init()
 {
-    const auto entry = [](void* context) { static_cast<Hal*>(context)->input_sampler_loop(); };
-    const auto caller_core = xPortGetCoreID();
+    const auto entry              = [](void* context) { static_cast<Hal*>(context)->input_sampler_loop(); };
+    const auto caller_core        = xPortGetCoreID();
     const BaseType_t sampler_core = configNUMBER_OF_CORES == 2 ? 1 - caller_core : tskNO_AFFINITY;
     if (xTaskCreatePinnedToCore(entry, "input_sampler", 4096, this, 2, nullptr, sampler_core) != pdPASS) {
         _input_fallback.store(true, std::memory_order_release);
@@ -36,7 +36,7 @@ void Hal::input_sampler_loop()
     constexpr auto interval = std::max<TickType_t>(1, pdMS_TO_TICKS(InputPollIntervalMs));
     for (;;) {
         TouchSample sample;
-        sample.valid = sample_touch(sample);
+        sample.valid      = sample_touch(sample);
         sample.sampled_at = millis();
 
         portENTER_CRITICAL(&_input_lock);
@@ -100,11 +100,11 @@ Hal::ImuData Hal::getImuData() const
 void Hal::report_input_probe()
 {
     const auto touch = touch_snapshot();
-    const auto age = millis() - touch.sampled_at;
+    const auto age   = millis() - touch.sampled_at;
     const auto point = touch.valid && age <= TouchMaxAgeMs ? touch.point : TouchPoint{};
-    const auto imu = getImuData();
+    const auto imu   = getImuData();
     mclog::tagInfo("HAL-Input", "input_probe touch_ok={} age_ms={} num={} x={} y={} ax={:.3f} ay={:.3f} az={:.3f}",
-                   touch.valid && age <= TouchMaxAgeMs, age, point.num, point.x, point.y,
-                   imu.accelX, imu.accelY, imu.accelZ);
+                   touch.valid && age <= TouchMaxAgeMs, age, point.num, point.x, point.y, imu.accelX, imu.accelY,
+                   imu.accelZ);
 }
 #endif
