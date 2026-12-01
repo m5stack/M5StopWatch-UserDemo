@@ -46,7 +46,7 @@ bool AlarmClock::init()
 {
     mclog::tagInfo(_tag, "init");
 
-    _alarms.clear();
+    clearAlarms();
     _last_update_ms = 0;
 
     AlarmStorageSnapshot snapshot;
@@ -76,37 +76,36 @@ void AlarmClock::update()
 
     const int date_key = (local_time->tm_year + 1900) * 10000 + (local_time->tm_mon + 1) * 100 + local_time->tm_mday;
 
-    _alarms.forEach([&](Alarm* alarm, int alarm_id) {
-        if (alarm == nullptr || !alarm->enabled()) {
+    forEachAlarm([&](int alarm_id, Alarm& alarm) {
+        if (!alarm.enabled()) {
             return;
         }
 
-        if (alarm->time().hour != local_time->tm_hour || alarm->time().minute != local_time->tm_min) {
+        if (alarm.time().hour != local_time->tm_hour || alarm.time().minute != local_time->tm_min) {
             return;
         }
 
-        if (alarm->_last_triggered_date_key == date_key) {
+        if (alarm._last_triggered_date_key == date_key) {
             return;
         }
 
-        alarm->_last_triggered_date_key = date_key;
-        AlarmTriggeredEvent event;
-        event.alarmId = alarm_id;
-        event.time    = alarm->time();
-        mclog::tagInfo(_tag, "alarm triggered, id: {}, time: {}", alarm_id, format_time(event.time));
-        _on_triggered.emit(event);
+        alarm._last_triggered_date_key = date_key;
+        const auto time                = alarm.time();
+        mclog::tagInfo(_tag, "alarm triggered, id: {}, time: {}", alarm_id, format_time(time));
+        if (_on_triggered) _on_triggered(time);
     });
 }
 
 int AlarmClock::addAlarm(const Time24& time, bool enabled)
 {
-    if (!time.isValid() || _alarms.activeCount() >= AlarmStorageSnapshot::maxAlarmCount) {
+    const auto active = _slot_count - _free_count;
+    if (!time.isValid() || active >= Capacity) {
         mclog::tagError(_tag, "add alarm failed, time: {}, enabled: {}, active count: {}", format_time(time), enabled,
-                        _alarms.activeCount());
+                        active);
         return -1;
     }
 
-    auto alarm_id = _alarms.create(std::make_unique<Alarm>(time, enabled));
+    const int alarm_id = insertAlarm(time, enabled);
     mclog::tagInfo(_tag, "add alarm, id: {}, time: {}, enabled: {}", alarm_id, format_time(time), enabled);
     if (!persist()) {
         mclog::tagError(_tag, "persist after add failed, id: {}", alarm_id);
@@ -117,11 +116,13 @@ int AlarmClock::addAlarm(const Time24& time, bool enabled)
 
 bool AlarmClock::removeAlarm(int alarmId)
 {
-    if (!_alarms.destroy(alarmId)) {
+    if (!getAlarm(alarmId)) {
         mclog::tagError(_tag, "remove alarm failed, invalid id: {}", alarmId);
         return false;
     }
 
+    _alarms[alarmId].reset();
+    _free_ids[_free_count++] = alarmId;
     mclog::tagInfo(_tag, "remove alarm, id: {}", alarmId);
 
     return persist();
@@ -165,16 +166,29 @@ bool AlarmClock::setAlarmTime(int alarmId, const Time24& time)
 
 AlarmClock::Alarm* AlarmClock::getAlarm(int alarmId)
 {
-    return _alarms.get(alarmId);
+    if (alarmId < 0 || std::size_t(alarmId) >= _slot_count) return nullptr;
+    auto& slot = _alarms[alarmId];
+    return slot ? &*slot : nullptr;
 }
 
 void AlarmClock::forEachAlarm(const std::function<void(int, Alarm&)>& visitor)
 {
-    _alarms.forEach([&](Alarm* alarm, int alarm_id) {
-        if (alarm != nullptr) {
-            visitor(alarm_id, *alarm);
-        }
-    });
+    for (std::size_t id = 0; id < _slot_count; ++id) {
+        if (auto& slot = _alarms[id]) visitor(int(id), *slot);
+    }
+}
+
+void AlarmClock::clearAlarms()
+{
+    _alarms     = {};
+    _slot_count = _free_count = 0;
+}
+
+int AlarmClock::insertAlarm(const Time24& time, bool enabled)
+{
+    const int id = _free_count ? _free_ids[--_free_count] : int(_slot_count++);
+    _alarms[id].emplace(time, enabled);
+    return id;
 }
 
 AlarmStorageSnapshot AlarmClock::exportStorage()
@@ -182,15 +196,11 @@ AlarmStorageSnapshot AlarmClock::exportStorage()
     AlarmStorageSnapshot snapshot;
     snapshot.count = 0;
 
-    _alarms.forEach([&](Alarm* alarm, int) {
-        if (alarm == nullptr || snapshot.count >= AlarmStorageSnapshot::maxAlarmCount) {
-            return;
-        }
-
+    forEachAlarm([&](int, Alarm& alarm) {
         auto& out    = snapshot.alarms[snapshot.count++];
-        out.hour     = alarm->time().hour;
-        out.minute   = alarm->time().minute;
-        out.enabled  = alarm->enabled() ? 1 : 0;
+        out.hour     = alarm.time().hour;
+        out.minute   = alarm.time().minute;
+        out.enabled  = alarm.enabled() ? 1 : 0;
         out.reserved = 0;
     });
 
@@ -199,7 +209,7 @@ AlarmStorageSnapshot AlarmClock::exportStorage()
 
 bool AlarmClock::importStorage(const AlarmStorageSnapshot& snapshot, bool persistAfterImport)
 {
-    _alarms.clear();
+    clearAlarms();
 
     mclog::tagInfo(_tag, "import storage, count: {}, persist: {}", snapshot.count, persistAfterImport);
 
@@ -216,7 +226,7 @@ bool AlarmClock::importStorage(const AlarmStorageSnapshot& snapshot, bool persis
             .hour   = entry.hour,
             .minute = entry.minute,
         };
-        _alarms.create(std::make_unique<Alarm>(time, entry.enabled != 0));
+        insertAlarm(time, entry.enabled != 0);
     }
 
     if (!persistAfterImport) {

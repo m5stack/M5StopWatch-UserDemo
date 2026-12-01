@@ -3,254 +3,300 @@
  *
  * SPDX-License-Identifier: MIT
  */
-#include "view.h"
-#include <assets/assets.h>
-#include <mooncake_log.h>
+#include "stopwatch_view.h"
+
 #include <hal/hal.h>
-#include <cstdint>
-#include <memory>
+#include <StopwatchButtonFont.h>
+#include <StopwatchElapsedFont.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <string_view>
 
-using namespace view;
-using namespace uitk;
-using namespace uitk::lvgl_cpp;
+namespace {
 
-static const StopwatchView::WidigetState_t _widget_state_stopped = {
-    0xB3CDFF,
-    0x9CF1B6,
-    "LAP",
-    "START",
-};
+using namespace mcui::render;
 
-static const StopwatchView::WidigetState_t _widget_state_running = {
-    0xB3CDFF,
-    0xFF9EAB,
-    "LAP",
-    "STOP",
-};
+constexpr int16_t PanelWidth   = 466;
+constexpr int16_t PanelY       = 148;
+constexpr int16_t PanelHeight  = 330;
+constexpr int16_t PanelRadius  = 60;
+constexpr int16_t LapsY        = PanelY + 104;
+constexpr int16_t LapsHeight   = 214;
+constexpr int16_t LapTop       = 24;
+constexpr int16_t LapBottom    = 74;
+constexpr int16_t LapSide      = 64;
+constexpr int16_t LapRowHeight = 48;
+constexpr int16_t ButtonWidth  = 105;
+constexpr int16_t ButtonHeight = 72;
+constexpr int16_t ButtonRadius = 34;
+constexpr auto PanelColor      = Color::FromHex(0x41484b);
+constexpr auto TimeColor       = Color::FromHex(0xd8f2ff);
+constexpr mcui::core::SpringConfig ButtonSpring{.stiffness = 285.0F, .damping = 17.3F, .rest_epsilon = 0.1F};
+constexpr auto ScrollConfig = mcui::core::ScrollConfig{.deceleration = 6.0F, .max_overscroll = 36.0F};
 
-static const StopwatchView::WidigetState_t _widget_state_paused = {
-    0xB3CDFF,
-    0x9CF1B6,
-    "RESET",
-    "START",
-};
-
-static const int _btn_left_x  = -72;
-static const int _btn_left_y  = -143;
-static const int _btn_right_x = 72;
-static const int _btn_right_y = -143;
-
-static const uint32_t _color_status_bar_clock = 0xCDEBF9;
-static const uint32_t _color_elapsed_time     = 0xD8F2FF;
-static const uint32_t _color_panel_info       = 0x41484B;
-static const uint32_t _color_panel_laps       = 0x41484B;
-static const uint32_t _color_no_lap_label     = 0x738086;
-static const uint32_t _color_divider_info     = 0x58646A;
-
-static void apply_button_style(Button* button)
+int clock_minute()
 {
-    button->setRadius(72 / 2 - 2);
-    button->setBorderWidth(0);
-    button->setSize(105, 72);
-    button->setAlign(LV_ALIGN_CENTER);
-    button->label().setTextFont(&lv_font_maple_mono_medium_24);
+    const auto now = std::time(nullptr);
+    std::tm time{};
+    localtime_r(&now, &time);
+    return time.tm_hour * 60 + time.tm_min;
 }
 
-void StopwatchView::init(lv_obj_t* parent)
+int text_width(const BitmapFont& font, std::string_view text)
 {
-    _stopwatch = std::make_unique<model::Stopwatch>();
-
-    lv_obj_remove_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(parent, lv_color_hex(0x000000), LV_PART_MAIN);
-
-    _arc_top_clock        = std::make_unique<ArcTopClock>(parent);
-    _arc_top_clock->color = _color_status_bar_clock;
-    _arc_top_clock->init();
-    _arc_top_clock->align(LV_ALIGN_TOP_MID, 0, 4);
-
-    _btn_left = std::make_unique<Button>(parent);
-    _btn_left->onClick().connect([this]() { handle_btn_left_clicked(); });
-    apply_button_style(_btn_left.get());
-
-    _btn_right = std::make_unique<Button>(parent);
-    _btn_right->onClick().connect([this]() { handle_btn_right_clicked(); });
-    apply_button_style(_btn_right.get());
-
-    _panel_info = std::make_unique<Container>(parent);
-    _panel_info->setBgColor(lv_color_hex(_color_panel_info));
-    _panel_info->align(LV_ALIGN_TOP_MID, 0, 148);
-    _panel_info->setPadding(0, 0, 0, 0);
-    _panel_info->setBorderWidth(0);
-    _panel_info->setSize(466, 330);
-    _panel_info->setRadius(60);
-
-    _label_elapsed_time = std::make_unique<Label>(_panel_info->get());
-    _label_elapsed_time->setTextFont(&lv_font_maple_mono_medium_48);
-    _label_elapsed_time->setTextColor(lv_color_hex(_color_elapsed_time));
-    _label_elapsed_time->align(LV_ALIGN_TOP_MID, 0, 26);
-
-    _divider_info = std::make_unique<Container>(_panel_info->get());
-    _divider_info->setScrollbarMode(LV_SCROLLBAR_MODE_OFF);
-    _divider_info->setBgColor(lv_color_hex(_color_divider_info));
-    _divider_info->align(LV_ALIGN_TOP_MID, 0, 98);
-    _divider_info->setBorderWidth(0);
-    _divider_info->setSize(160, 4);
-    _divider_info->setRadius(6);
-
-    _panel_laps = std::make_unique<Container>(_panel_info->get());
-    _panel_laps->setScrollbarMode(LV_SCROLLBAR_MODE_OFF);
-    _panel_laps->setBgColor(lv_color_hex(_color_panel_laps));
-    _panel_laps->align(LV_ALIGN_TOP_MID, 0, 104);
-    _panel_laps->setPadding(24, 74, 0, 0);
-    _panel_laps->setBorderWidth(0);
-    _panel_laps->setSize(466, 214);
-    _panel_laps->setRadius(60);
-
-    _no_lap_label = std::make_unique<Label>(_panel_laps->get());
-    _no_lap_label->setTextFont(&lv_font_maple_mono_medium_28);
-    _no_lap_label->setTextColor(lv_color_hex(_color_no_lap_label));
-    _no_lap_label->align(LV_ALIGN_TOP_MID, 0, 42);
-    _no_lap_label->setText("-.-");
-
-    update_widget_state();
-
-    _anim_btn_left_x.springOptions().visualDuration  = 0.3;
-    _anim_btn_left_y.springOptions().visualDuration  = 0.3;
-    _anim_btn_right_x.springOptions().visualDuration = 0.3;
-    _anim_btn_right_y.springOptions().visualDuration = 0.3;
-    _anim_btn_left_x.springOptions().bounce          = 0.5;
-    _anim_btn_left_y.springOptions().bounce          = 0.5;
-    _anim_btn_right_x.springOptions().bounce         = 0.5;
-    _anim_btn_right_y.springOptions().bounce         = 0.5;
-
-    _anim_btn_left_x.teleport(_btn_left_x);
-    _anim_btn_left_y.teleport(_btn_left_y);
-    _anim_btn_right_x.teleport(_btn_right_x);
-    _anim_btn_right_y.teleport(_btn_right_y);
+    return font.MeasureText(text.data(), text.size()).width;
 }
 
-void StopwatchView::update(bool updateButtonStates)
+void draw_elapsed_time(Canvas& canvas, int center_x, std::string_view elapsed)
 {
-    _arc_top_clock->update();
-
-    if (_stopwatch->getState() == model::Stopwatch::State_t::Running) {
-        _label_elapsed_time->setText(_stopwatch->getElapsedtimeString());
-    }
-
-    if (updateButtonStates) {
-        GetHAL().updateButtonStates();
-    }
-
-    if (GetHAL().btnA.wasPressed()) {
-        handle_btn_left_clicked();
-
-        _anim_btn_left_x = _btn_left_x + 8;
-        _anim_btn_left_y = _btn_left_y + 8;
-    } else if (GetHAL().btnA.wasReleased()) {
-        _anim_btn_left_x = _btn_left_x;
-        _anim_btn_left_y = _btn_left_y;
-    }
-
-    if (GetHAL().btnB.wasPressed()) {
-        handle_btn_right_clicked();
-
-        _anim_btn_right_x = _btn_right_x - 8;
-        _anim_btn_right_y = _btn_right_y + 8;
-    } else if (GetHAL().btnB.wasReleased()) {
-        _anim_btn_right_x = _btn_right_x;
-        _anim_btn_right_y = _btn_right_y;
-    }
-
-    if (!_anim_btn_left_x.done() || !_anim_btn_left_x.done()) {
-        _btn_left->setPos(_anim_btn_left_x, _anim_btn_left_y);
-    }
-    if (!_anim_btn_right_x.done() || !_anim_btn_right_x.done()) {
-        _btn_right->setPos(_anim_btn_right_x, _anim_btn_right_y);
+    const auto& font = StopwatchElapsedFont;
+    int x            = center_x - text_width(font, elapsed) / 2;
+    uint32_t id      = 20;
+    // Stable IDs keep the frequently changing centisecond glyphs in a narrow dirty region.
+    for (const char character : elapsed) {
+        const char text[]{character, '\0'};
+        canvas.Text(id++, {int16_t(x), PanelY + 26}, text, font, TimeColor);
+        x += text_width(font, text);
     }
 }
 
-void StopwatchView::handle_btn_left_clicked()
+void draw_button(Canvas& canvas, uint32_t id, const Rect& rect, const char* text, Color bg, float touch)
 {
-    if (_stopwatch->getState() == model::Stopwatch::State_t::Stopped) {
-        // pass
-    } else if (_stopwatch->getState() == model::Stopwatch::State_t::Running) {
-        _stopwatch->lap();
-    } else if (_stopwatch->getState() == model::Stopwatch::State_t::Paused) {
-        _stopwatch->reset();
-    }
-    update_widget_state();
+    Color fg          = Color::FromRgb(std::abs(bg.r - 0x85), std::abs(bg.g - 0x85), std::abs(bg.b - 0x85));
+    const auto darken = [amount = 255 - int(35 * touch)](Color color) {
+        return Color::FromRgb(color.r * amount / 255, color.g * amount / 255, color.b * amount / 255);
+    };
+    const int16_t grow = 2 * touch;
+    const Rect body{int16_t(rect.x - grow), int16_t(rect.y - grow), int16_t(rect.width + grow * 2),
+                    int16_t(rect.height + grow * 2)};
+    canvas.RoundRect(id, {body.x, int16_t(body.y + 2), body.width, body.height}, ButtonRadius,
+                     darken(Color::FromHex(0x4a4d4a)));
+    canvas.RoundRect(id + 1, body, ButtonRadius, darken(bg));
+    const auto& font = StopwatchButtonFont;
+    canvas.Text(id + 2,
+                {int16_t(rect.x + rect.width / 2 - text_width(font, text) / 2),
+                 int16_t(rect.y + rect.height / 2 - font.line_height / 2)},
+                text, font, darken(fg));
 }
 
-void StopwatchView::handle_btn_right_clicked()
+}  // namespace
+
+namespace view {
+
+float StopwatchView::TouchFeedback::value(uint32_t now) const
 {
-    if (_stopwatch->getState() == model::Stopwatch::State_t::Stopped) {
-        _stopwatch->start();
-    } else if (_stopwatch->getState() == model::Stopwatch::State_t::Running) {
-        _stopwatch->pause();
-    } else if (_stopwatch->getState() == model::Stopwatch::State_t::Paused) {
-        _stopwatch->start();
-    }
-    update_widget_state();
+    const uint32_t delay   = pressed ? 0 : 70;
+    const uint32_t elapsed = now - changed_at;
+    const float progress   = elapsed > delay ? std::min<uint32_t>(elapsed - delay, 80) / 80.0F : 0;
+    return std::lerp(initial, pressed ? 1.0F : 0.0F, progress);
 }
 
-void StopwatchView::update_widget_state()
+void StopwatchView::TouchFeedback::set_pressed(bool next, uint32_t now)
 {
-    _label_elapsed_time->setText(_stopwatch->getElapsedtimeString());
+    if (pressed == next) return;
+    initial    = value(now);
+    changed_at = now;
+    pressed    = next;
+}
 
-    if (_stopwatch->getState() == model::Stopwatch::State_t::Stopped) {
-        apply_widget_state(_widget_state_stopped);
-    } else if (_stopwatch->getState() == model::Stopwatch::State_t::Running) {
-        apply_widget_state(_widget_state_running);
-    } else if (_stopwatch->getState() == model::Stopwatch::State_t::Paused) {
-        apply_widget_state(_widget_state_paused);
+StopwatchView::StopwatchView()
+    : _last_update(GetHAL().millis()),
+      _last_clock_poll(_last_update),
+      _minute(clock_minute()),
+      _caps(GetHAL().getMooncakeDisplay().Caps()),
+      _strip(_caps.width * StripRows),
+      _list(_commands.data(), _commands.size()),
+      _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
+                  {.mode              = mcui::render::RenderMode::kPartialStrip,
+                   .primary_surface   = {_strip.data(), _caps.width, StripRows, _caps.width, _caps.format},
+                   .prev_cmd_storage  = _previous.data(),
+                   .prev_cmd_capacity = _previous.size()})
+{
+    render();
+}
+
+void StopwatchView::update()
+{
+    auto& hal      = GetHAL();
+    const auto now = hal.millis();
+    if (hal.refreshMooncakeFrameIfNeeded(_compositor)) {
+        _touch_down           = false;
+        _touch_target         = TouchTarget::None;
+        _touch_button_pressed = false;
+        if (_lap_scroll.dragging) _lap_scroll.EndDrag(0);
+        _last_update = now;
+    }
+    if (now - _last_clock_poll >= 1000) {
+        _minute          = clock_minute();
+        _last_clock_poll = now;
     }
 
-    if (_stopwatch->getLaps().size() == 0) {
-        _no_lap_label->setOpa(255);
+    const auto elapsed = now - _last_update;
+    _left_press.Step(elapsed, ButtonSpring);
+    _right_press.Step(elapsed, ButtonSpring);
+
+    if (hal.btnA.wasPressed()) {
+        activate(TouchTarget::Left);
+        _left_press.SetTarget(8);
+    } else if (hal.btnA.wasReleased()) {
+        _left_press.SetTarget(0);
+    }
+
+    if (hal.btnB.wasPressed()) {
+        activate(TouchTarget::Right);
+        _right_press.SetTarget(8);
+    } else if (hal.btnB.wasReleased()) {
+        _right_press.SetTarget(0);
+    }
+
+    _lap_scroll.Step(elapsed, ScrollConfig);
+    _last_update     = now;
+    const auto touch = hal.getTouchPoint();
+    update_touch(now, {int16_t(touch.x), int16_t(touch.y)}, touch.num > 0);
+    _left_touch.set_pressed(_touch_button_pressed && _touch_target == TouchTarget::Left, now);
+    _right_touch.set_pressed(_touch_button_pressed && _touch_target == TouchTarget::Right, now);
+    render();
+}
+
+StopwatchView::Rect StopwatchView::button_bounds(TouchTarget target)
+{
+    const bool left  = target == TouchTarget::Left;
+    const int offset = std::lround(left ? _left_press.value : _right_press.value);
+    return {int16_t(_caps.width / 2 - ButtonWidth / 2 + (left ? -72 + offset : 72 - offset)),
+            int16_t((_caps.height - ButtonHeight) / 2 - 143 + offset), ButtonWidth, ButtonHeight};
+}
+
+void StopwatchView::activate(TouchTarget button)
+{
+    using State      = model::Stopwatch::State_t;
+    const auto state = _stopwatch.getState();
+    if (button == TouchTarget::Right) {
+        if (state == State::Running)
+            _stopwatch.pause();
+        else
+            _stopwatch.start();
+    } else if (state == State::Running) {
+        _stopwatch.lap();
+        update_scroll_range();
+    } else if (state == State::Paused) {
+        _stopwatch.reset();
+        _lap_scroll = {};
+    }
+}
+
+void StopwatchView::update_scroll_range()
+{
+    const int content =
+        LapTop + int(_stopwatch.getLaps().size() - 1) * LapRowHeight + ArcClockFont.line_height + LapBottom;
+    _lap_scroll.SetRange(0, std::max(0, content - LapsHeight));
+}
+
+void StopwatchView::update_touch(uint32_t now, Point position, bool down)
+{
+    const Rect sample{position.x, position.y, 1, 1};
+    if (down && !_touch_down) {
+        _touch_target = TouchTarget::None;
+        for (auto button : {TouchTarget::Left, TouchTarget::Right}) {
+            if (button_bounds(button).Contains(sample)) _touch_target = button;
+        }
+        _touch_button_pressed = _touch_target != TouchTarget::None;
+        if (!_touch_button_pressed && position.y >= LapsY && _lap_scroll.max_offset > 0) {
+            _touch_target    = TouchTarget::Laps;
+            _touch_start     = position;
+            _touch_last_y    = position.y;
+            _touch_motion_at = now;
+            _scroll_velocity = 0;
+            // Contact stops any previous fling before a new drag is recognized.
+            _lap_scroll.BeginDrag();
+        }
+    } else if (down && _touch_target == TouchTarget::Laps && position.y != _touch_last_y) {
+        const int delta      = _touch_last_y - position.y;
+        _touch_last_y        = position.y;
+        const int vertical   = std::abs(_touch_start.y - position.y);
+        const int horizontal = std::abs(_touch_start.x - position.x);
+        if (_scroll_velocity != 0 || (vertical >= 10 && vertical >= horizontal)) {
+            const bool overscrolling =
+                (_lap_scroll.offset <= 0 && delta < 0) || (_lap_scroll.offset >= _lap_scroll.max_offset && delta > 0);
+            _lap_scroll.DragBy(overscrolling ? delta * 0.5F : delta, ScrollConfig);
+            const auto elapsed = std::max<uint32_t>(1, now - _touch_motion_at);
+            _scroll_velocity   = std::clamp(delta * 1000.0F / elapsed, -1500.0F, 1500.0F);
+            _touch_motion_at   = now;
+        }
+    } else if (down && _touch_button_pressed) {
+        _touch_button_pressed = button_bounds(_touch_target).Contains(sample);
+    } else if (!down && _touch_down) {
+        if (_touch_target == TouchTarget::Laps) {
+            constexpr uint32_t ReleaseWindow = 180;
+            const float remaining = 1.0F - std::min(now - _touch_motion_at, ReleaseWindow) / float(ReleaseWindow);
+            _lap_scroll.EndDrag(_scroll_velocity * remaining);
+        } else if (_touch_button_pressed) {
+            activate(_touch_target);
+        }
+        _touch_button_pressed = false;
+        _touch_target         = TouchTarget::None;
+    }
+    _touch_down = down;
+}
+
+void StopwatchView::render()
+{
+    using namespace mcui::render;
+    using State = model::Stopwatch::State_t;
+    const Rect screen{0, 0, _caps.width, _caps.height};
+    const int16_t panel_x = (screen.width - PanelWidth) / 2;
+    const int cx          = screen.width / 2;
+
+    _clock.Update(_rasterizer, screen, _minute, _caps.format);
+    _list.Clear();
+    Canvas canvas(_list, screen);
+    if (_clock.View().Valid()) {
+        canvas.BlitSurface(1, _clock.View(), _clock.Position(), _minute);
+    }
+
+    const auto state = _stopwatch.getState();
+    draw_button(canvas, 2, button_bounds(TouchTarget::Left), state == State::Paused ? "RESET" : "LAP",
+                Color::FromHex(0xb3cdff), _left_touch.value(_last_update));
+    draw_button(canvas, 5, button_bounds(TouchTarget::Right), state == State::Running ? "STOP" : "START",
+                state == State::Running ? Color::FromHex(0xff9eab) : Color::FromHex(0x9cf1b6),
+                _right_touch.value(_last_update));
+
+    canvas.RoundRect(8, {panel_x, PanelY, PanelWidth, PanelHeight}, PanelRadius, PanelColor);
+    canvas.RoundRect(9, {panel_x, LapsY, PanelWidth, LapsHeight}, PanelRadius, PanelColor);
+    // This part of the panel is opaque at every y. It lets changing text skip replaying the corners.
+    canvas.FillRect(10, {int16_t(panel_x + PanelRadius), PanelY, PanelWidth - PanelRadius * 2, PanelHeight},
+                    PanelColor);
+    canvas.RoundRect(11, {int16_t(cx - 80), PanelY + 98, 160, 4}, 2, Color::FromHex(0x58646a));
+
+    draw_elapsed_time(canvas, cx, _stopwatch.getElapsedtimeString());
+
+    const auto& laps = _stopwatch.getLaps();
+    if (laps.empty()) {
+        canvas.Text(13, {int16_t(cx - text_width(ArcClockFont, "-.-") / 2), LapsY + LapTop + 42}, "-.-", ArcClockFont,
+                    Color::FromHex(0x738086));
     } else {
-        _no_lap_label->setOpa(0);
-    }
-
-    auto& laps      = _stopwatch->getLaps();
-    size_t old_size = _lap_labels.size();
-    size_t new_size = laps.size();
-
-    if (new_size != old_size) {
-        if (new_size == 0) {
-            _lap_labels.clear();
-            return;
+        canvas.PushClip({panel_x, LapsY, PanelWidth, LapsHeight});
+        const int scroll = std::lround(_lap_scroll.offset);
+        const auto first = size_t(std::max(0, (scroll - LapTop - ArcClockFont.line_height) / LapRowHeight));
+        for (size_t row = first; row < laps.size(); ++row) {
+            const int y = LapsY + LapTop + int(row) * LapRowHeight - scroll;
+            if (y >= LapsY + LapsHeight) break;
+            if (y + ArcClockFont.line_height <= LapsY) continue;
+            const auto index  = laps.size() - 1 - row;
+            const uint32_t id = 100 + index * 2;
+            char name[16];
+            std::snprintf(name, sizeof(name), "LAP %u", unsigned(index + 1));
+            canvas.Text(id, {int16_t(panel_x + LapSide), int16_t(y)}, name, ArcClockFont, TimeColor);
+            const auto& lap_time = _stopwatch.elapsedtimeToString(laps[index]);
+            canvas.Text(id + 1,
+                        {int16_t(panel_x + PanelWidth - LapSide - text_width(ArcClockFont, lap_time)), int16_t(y)},
+                        lap_time.c_str(), ArcClockFont, TimeColor);
         }
-
-        for (size_t i = old_size; i < new_size; ++i) {
-            LapLabel_t lap_label;
-
-            lap_label.title = std::make_unique<Label>(_panel_laps->get());
-            lap_label.title->setTextFont(&lv_font_maple_mono_medium_28);
-            lap_label.title->setTextColor(lv_color_hex(_color_elapsed_time));
-            lap_label.title->setText(fmt::format("LAP {}", i + 1));
-
-            lap_label.time = std::make_unique<Label>(_panel_laps->get());
-            lap_label.time->setTextFont(&lv_font_maple_mono_medium_28);
-            lap_label.time->setTextColor(lv_color_hex(_color_elapsed_time));
-            lap_label.time->setText(_stopwatch->elapsedtimeToString(laps[i]));
-
-            _lap_labels.push_back(std::move(lap_label));
-        }
+        canvas.PopClip();
     }
 
-    for (size_t i = 0; i < _lap_labels.size(); ++i) {
-        int y_offset = (new_size - 1 - i) * 48;
-        _lap_labels[i].title->align(LV_ALIGN_TOP_LEFT, 64, y_offset);
-        _lap_labels[i].time->align(LV_ALIGN_TOP_RIGHT, -64, y_offset);
-    }
+    _compositor.RenderFrame(_list);
 }
 
-void StopwatchView::apply_widget_state(const WidigetState_t& state)
-{
-    _btn_left->setBgColor(lv_color_hex(state.btnLeftColor));
-    _btn_right->setBgColor(lv_color_hex(state.btnRightColor));
-    _btn_left->label().setText(state.btnLeftText.c_str());
-    _btn_right->label().setText(state.btnRightText.c_str());
-    _btn_left->label().setTextColor(lv_color_hex(color::blend_in_difference(state.btnLeftColor, 0x858585).toHex()));
-    _btn_right->label().setTextColor(lv_color_hex(color::blend_in_difference(state.btnRightColor, 0x858585).toHex()));
-}
+}  // namespace view

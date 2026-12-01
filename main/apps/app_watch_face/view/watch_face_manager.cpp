@@ -1,277 +1,261 @@
 /*
  * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
- *
  * SPDX-License-Identifier: MIT
  */
 #include "watch_face.h"
 #include <hal/hal.h>
-#include <string_view>
+#include <UiMontserrat24.h>
 #include <mooncake_log.h>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif
 
-using namespace view;
-using namespace uitk;
-using namespace uitk::lvgl_cpp;
+using namespace mcui::render;
 
-static const std::string_view _tag          = "WatchFaceManager";
-static constexpr int _gesture_min_distance    = 60;
-static constexpr int _panel_size              = 466;
-static constexpr uint32_t _orientation_period_ms = 1;
-static constexpr float _orientation_min_planar_g = 0.30f;
-static constexpr float _orientation_filter_alpha = 0.50f;
-static constexpr float _orientation_deadband_degrees = 0.25f;
-static constexpr float _pi                    = 3.14159265358979323846f;
-static constexpr float _radians_to_degrees    = 180.0f / _pi;
-static constexpr float _degrees_to_radians    = _pi / 180.0f;
+namespace view {
+namespace {
 
-WatchFaceManager::~WatchFaceManager()
+constexpr float OrientationDeadband       = 0.25f * WatchFacePi / 180.0f;
+constexpr uint32_t OrientationPollMs      = 16;
+constexpr uint32_t RotatedFrameIntervalMs = 33;
+
+}  // namespace
+
+void formatWatchFaceTime(char (&text)[6], const std::tm& time)
 {
-    int watch_face_count = static_cast<int>(_watch_faces.size());
-    if (_current_index >= 0 && _current_index < watch_face_count) {
-        // Clean up the active watch face before manager is destroyed.
-        _watch_faces[_current_index]->onDestroy();
-    }
+    std::strftime(text, sizeof(text), "%H:%M", &time);
 }
 
-void WatchFaceManager::init()
+void drawWatchFaceText(Canvas& canvas, uint32_t id, Point center, const char* text, const BitmapFont& font, Color color)
 {
-    mclog::tagInfo(_tag, "init");
+    const auto size = font.MeasureText(text, std::strlen(text));
+    canvas.Text(id, {int16_t((2 * center.x - size.width) / 2), int16_t((2 * center.y - size.height) / 2)}, text, font,
+                color);
+}
 
-    _panel = std::make_unique<Container>(lv_screen_active());
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_panel_size, _panel_size);
-    _panel->setBgColor(lv_color_black());
-    _panel->setPaddingAll(0);
-    _panel->setBorderWidth(0);
-    _panel->setRadius(0);
-    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+void drawWatchFaceDate(Canvas& canvas, uint32_t id, Point center, const std::tm& time, Color color)
+{
+    char text[40] = {};
+    std::snprintf(text, sizeof(text), "%d/%d/%d %.3s", time.tm_year + 1900, time.tm_mon + 1, time.tm_mday,
+                  WatchFaceWeekdays[time.tm_wday]);
+    drawWatchFaceText(canvas, id, center, text, UiMontserrat24, color);
+}
 
-    // Rotate the entire watch-face tree around the physical centre of the
-    // circular display. Individual watch faces therefore need no orientation
-    // awareness of their own.
-    lv_obj_set_style_transform_pivot_x(_panel->get(), _panel_size / 2, LV_PART_MAIN);
-    lv_obj_set_style_transform_pivot_y(_panel->get(), _panel_size / 2, LV_PART_MAIN);
-    lv_obj_set_style_transform_rotation(_panel->get(), 0, LV_PART_MAIN);
+Point watchFacePolar(Point center, float radius, float radians)
+{
+    return {int16_t(center.x + std::lround(radius * std::cos(radians))),
+            int16_t(center.y + std::lround(radius * std::sin(radians)))};
+}
 
-    _orientation_filtered_x = 0.0f;
-    _orientation_filtered_y = -1.0f;
-    _orientation_angle_degrees = 0.0f;
-    _orientation_last_tick = 0;
-    _orientation_initialized = false;
-
-    // Register available watch faces here.
-    _watch_faces.push_back(std::make_unique<WatchFaceClassic>());
-    _watch_faces.push_back(std::make_unique<WatchFaceNumberFlow>());
-    _watch_faces.push_back(std::make_unique<WatchFaceBigNumber>());
-    _watch_faces.push_back(std::make_unique<WatchFaceSimple>());
-
-    if (!_watch_faces.empty()) {
-        // Show the first watch face on the next update tick.
-        _next_index = 0;
-    }
+WatchFaceManager::WatchFaceManager()
+    : _caps(GetHAL().getMooncakeDisplay().Caps()),
+      _strip(size_t(_caps.width) * StripRows),
+      _list(_commands.data(), _commands.size()),
+      _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
+                  {.mode              = RenderMode::kPartialStrip,
+                   .primary_surface   = {_strip.data(), _caps.width, StripRows, _caps.width, _caps.format},
+                   .prev_cmd_storage  = _previous.data(),
+                   .prev_cmd_capacity = _previous.size()})
+{
+    _rasterizer.SetVectorScratch({_vector_scratch.data(), sizeof(_vector_scratch)});
 }
 
 void WatchFaceManager::update()
 {
-    if (_watch_faces.empty()) {
-        return;
+    auto& hal      = GetHAL();
+    const auto now = hal.millis();
+    updateOrientation(now);
+    bool redraw = hal.refreshMooncakeFrameIfNeeded(_compositor);
+    if (redraw) {
+        _pressed          = false;
+        _wait_for_release = true;
+    }
+    if (_face && _next_index < 0) {
+        const auto touch = hal.getTouchPoint();
+        redraw |= updateGesture(touch.num > 0, {int16_t(touch.x), int16_t(touch.y)}, now);
+    }
+    if (_next_index >= 0) {
+        switchFace(_next_index, now);
+        _next_index = -1;
+        redraw      = true;
     }
 
-    update_orientation();
-    update_gesture();
+    const auto second = std::time(nullptr);
+    if (second != _second) {
+        redraw |= localtime_r(&second, &_time) != nullptr;
+        _second = second;
+    }
+    const auto elapsed = now - _entered_at;
+    const auto dt      = now - _last_frame;
+    const float angle =
+        !_rotation_allocation_failed && std::abs(_orientation) >= OrientationDeadband ? _orientation : 0;
+    const bool rotated = angle != 0 && prepareRotationSurface();
+    const bool orientation_changed =
+        std::abs(std::remainder(angle - _rendered_orientation, 2 * WatchFacePi)) >= OrientationDeadband;
+    const bool needs_face = redraw || _face->needsRedraw(elapsed) || (_animating && dt >= 16);
+    if (!needs_face && !orientation_changed) return;
+    if (rotated && !redraw && dt < RotatedFrameIntervalMs) return;
 
-    if (_next_index >= 0 && _next_index != _current_index) {
-        if (_current_index >= 0) {
-            // Destroy the old watch face before switching.
-            _watch_faces[_current_index]->onDestroy();
+    const Rect screen{0, 0, _caps.width, _caps.height};
+    _list.Clear();
+    Canvas canvas(_list, screen);
+    if (!rotated || needs_face || !_rotation_source_valid) {
+        _animating = _face->record(canvas, {_time, screen, elapsed, dt});
+    }
+    if (rotated) {
+        if (needs_face || !_rotation_source_valid) {
+            const Surface surface{_rotation_pixels.get(), screen.width, screen.height, screen.width, _caps.format};
+            _rotation_source_valid =
+                RenderToSurface(_rasterizer, surface, _list, Color::FromHex(0)) == RenderStatus::kOk;
+            ++_rotation_version;
         }
-
-        _current_index = _next_index;
-        _next_index    = -1;
-
-        // Create the new watch face after the index is updated.
-        _watch_faces[_current_index]->onCreate(_panel->get());
+        if (_rotation_source_valid) {
+            _list.Clear();
+            const auto source = SurfaceView::FromRgb565(_rotation_pixels.get(), screen.width, screen.height,
+                                                        screen.width, _caps.format);
+            auto transform    = Matrix2D::Rotate(angle);
+            const PointF center{screen.width * 0.5f, screen.height * 0.5f};
+            const auto moved = transform.TransformPoint(center);
+            transform.tx     = center.x - moved.x;
+            transform.ty     = center.y - moved.y;
+            canvas.BlitTransform(1, source, transform, SampleMode::kNearest, _rotation_version);
+        }
+    } else {
+        _rotation_source_valid = false;
     }
-
-    if (_current_index >= 0) {
-        // Update the active watch face every frame.
-        _watch_faces[_current_index]->onUpdate();
+    _last_frame      = now;
+    const auto stats = _compositor.RenderFrame(_list);
+    if (stats.status == RenderStatus::kOk || stats.status == RenderStatus::kIdle) {
+        _rendered_orientation = rotated && _rotation_source_valid ? angle : 0;
     }
 }
 
-void WatchFaceManager::update_orientation()
+bool WatchFaceManager::prepareRotationSurface()
 {
-    if (_panel == nullptr) {
-        return;
+    if (!_rotation_pixels) {
+        const auto bytes = size_t(_caps.width) * _caps.height * sizeof(uint16_t);
+#ifdef ESP_PLATFORM
+        _rotation_pixels.reset(static_cast<uint16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+#else
+        _rotation_pixels.reset(static_cast<uint16_t*>(std::malloc(bytes)));
+#endif
+        _rotation_allocation_failed = !_rotation_pixels;
     }
+    return static_cast<bool>(_rotation_pixels);
+}
 
-    const uint32_t now = GetHAL().millis();
-    if (_orientation_last_tick != 0 &&
-        now - _orientation_last_tick < _orientation_period_ms) {
-        return;
+void WatchFaceManager::updateOrientation(uint32_t now)
+{
+    if (now - _orientation_polled_at < OrientationPollMs) return;
+    _orientation_polled_at = now;
+
+    auto& hal = GetHAL();
+    hal.updateImuData();
+    const auto imu       = hal.getImuData();
+    const auto magnitude = std::hypot(imu.accelX, imu.accelY);
+    if (!std::isfinite(magnitude) || magnitude < 0.30f) return;
+    const float x            = imu.accelX / magnitude;
+    const float y            = imu.accelY / magnitude;
+    const float weight       = _orientation_initialized ? 0.5f : 1;
+    _orientation_initialized = true;
+    _orientation_x += (x - _orientation_x) * weight;
+    _orientation_y += (y - _orientation_y) * weight;
+    if (std::hypot(_orientation_x, _orientation_y) < 1.0e-4f) return;
+
+    const float angle = std::atan2(_orientation_x, -_orientation_y);
+    if (std::abs(std::remainder(angle - _orientation, 2 * WatchFacePi)) >= OrientationDeadband) {
+        _orientation = angle;
     }
-    _orientation_last_tick = now;
+}
 
-    GetHAL().updateImuData();
-    const auto& imu = GetHAL().getImuData();
+void WatchFaceManager::switchFace(int index, uint32_t now)
+{
+    _compositor.InvalidateAll();
+    _rotation_source_valid = false;
+    if (_current_index == 4) _inactive_meridian = std::move(_face);
+    _face.reset();
+    _current_index = index;
+    _entered_at    = now;
+    _last_frame    = now;
+    _wait_for_release |= _pressed;
+    _pressed = false;
 
-    float accel_x = imu.accelX;
-    float accel_y = imu.accelY;
-    const float planar_magnitude = std::sqrt(accel_x * accel_x + accel_y * accel_y);
-
-    // When the display is close to face-up/face-down, gravity has too little
-    // X/Y projection to define a trustworthy in-plane orientation. Keep the
-    // last valid orientation instead of amplifying sensor noise.
-    if (!std::isfinite(planar_magnitude) ||
-        planar_magnitude < _orientation_min_planar_g) {
-        return;
+    switch (index) {
+        case 0:
+            _face = makeClassicWatchFace();
+            break;
+        case 1:
+            _face = makeNumberFlowWatchFace();
+            break;
+        case 2:
+            _face = makeBigNumberWatchFace();
+            break;
+        case 3:
+            _face = makeSimpleWatchFace();
+            break;
+        case 4:
+            _face = _inactive_meridian ? std::move(_inactive_meridian) : makeMeridianWatchFace(_caps);
+            break;
     }
-
-    accel_x /= planar_magnitude;
-    accel_y /= planar_magnitude;
-
-    if (!_orientation_initialized) {
-        _orientation_filtered_x = accel_x;
-        _orientation_filtered_y = accel_y;
-        _orientation_initialized = true;
-    } else {
-        _orientation_filtered_x +=
-            (accel_x - _orientation_filtered_x) * _orientation_filter_alpha;
-        _orientation_filtered_y +=
-            (accel_y - _orientation_filtered_y) * _orientation_filter_alpha;
-    }
-
-    const float filtered_magnitude =
-        std::sqrt(_orientation_filtered_x * _orientation_filtered_x +
-                  _orientation_filtered_y * _orientation_filtered_y);
-    if (filtered_magnitude < 1.0e-4f) {
-        return;
-    }
-
-    const float desired_angle =
-        std::atan2(_orientation_filtered_x, -_orientation_filtered_y) *
-        _radians_to_degrees;
-
-    float delta = desired_angle - _orientation_angle_degrees;
-    while (delta > 180.0f) {
-        delta -= 360.0f;
-    }
-    while (delta < -180.0f) {
-        delta += 360.0f;
-    }
-
-    if (std::fabs(delta) < _orientation_deadband_degrees) {
-        return;
-    }
-
-    _orientation_angle_degrees += delta;
-    while (_orientation_angle_degrees > 180.0f) {
-        _orientation_angle_degrees -= 360.0f;
-    }
-    while (_orientation_angle_degrees < -180.0f) {
-        _orientation_angle_degrees += 360.0f;
-    }
-
-    lv_obj_set_style_transform_rotation(
-        _panel->get(),
-        static_cast<int32_t>(std::lround(_orientation_angle_degrees * 10.0f)),
-        LV_PART_MAIN);
 }
 
 void WatchFaceManager::goNext()
 {
-    if (_watch_faces.empty()) {
-        return;
-    }
-
-    int watch_face_count = static_cast<int>(_watch_faces.size());
-    int base_index       = 0;
-
-    if (_current_index >= 0) {
-        base_index = _current_index;
-    }
-
-    _next_index = (base_index + 1) % watch_face_count;
-
-    mclog::tagInfo(_tag, "go next watch face, next index: {}", _next_index);
+    _next_index = (_current_index + 1) % FaceCount;
+    mclog::tagInfo("WatchFaceManager", "go next watch face, next index: {}", _next_index);
 }
 
 void WatchFaceManager::goPrevious()
 {
-    if (_watch_faces.empty()) {
-        return;
-    }
-
-    int watch_face_count = static_cast<int>(_watch_faces.size());
-    int base_index       = 0;
-
-    if (_current_index >= 0) {
-        base_index = _current_index;
-    }
-
-    _next_index = base_index - 1;
-    if (_next_index < 0) {
-        _next_index = watch_face_count - 1;
-    }
-
-    mclog::tagInfo(_tag, "go previous watch face, next index: {}", _next_index);
+    _next_index = (_current_index + FaceCount - 1) % FaceCount;
+    mclog::tagInfo("WatchFaceManager", "go previous watch face, next index: {}", _next_index);
 }
 
-void WatchFaceManager::update_gesture()
+bool WatchFaceManager::updateGesture(bool pressed, Point point, uint32_t now)
 {
-    lv_indev_t* indev = GetHAL().lvTouchpad;
-    if (indev == nullptr) {
-        return;
+    if (_wait_for_release) {
+        if (!pressed) _wait_for_release = false;
+        return false;
     }
 
-    lv_point_t point;
-    lv_indev_get_point(indev, &point);
-
-    bool is_pressed = lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED;
-    if (is_pressed) {
-        if (!_gesture_pressing) {
-            // Start tracking from the first pressed point.
-            _gesture_pressing                  = true;
-            _gesture_start_point               = point;
-            _gesture_start_orientation_degrees = _orientation_angle_degrees;
+    if (pressed) {
+        if (!_pressed) {
+            _pressed             = true;
+            _pressed_at          = now;
+            _start               = point;
+            _gesture_orientation = _rendered_orientation;
+            _moved               = false;
+            _long_press          = false;
         }
-
-        _gesture_last_point = point;
-        return;
+        _last = point;
+        _moved |= std::abs(point.x - _start.x) > 12 || std::abs(point.y - _start.y) > 12;
+        if (!_moved && !_long_press && now - _pressed_at >= 400) {
+            _long_press = _face->longPress();
+            return _long_press;
+        }
+        return false;
     }
+    if (!_pressed) return false;
+    _pressed = false;
+    if (_long_press) return false;
 
-    if (!_gesture_pressing) {
-        return;
+    const float raw_dx = _last.x - _start.x;
+    const float raw_dy = _last.y - _start.y;
+    const auto inverse = Matrix2D::Rotate(-_gesture_orientation);
+    const auto delta   = inverse.TransformPoint({raw_dx, raw_dy});
+    const int dx       = std::lround(delta.x);
+    const int dy       = std::lround(delta.y);
+    if (std::abs(dx) >= 60 && std::abs(dx) > std::abs(dy)) {
+        if (dx < 0)
+            goNext();
+        else
+            goPrevious();
+        return false;
     }
-
-    _gesture_pressing = false;
-
-    const float raw_delta_x =
-        static_cast<float>(_gesture_last_point.x - _gesture_start_point.x);
-    const float raw_delta_y =
-        static_cast<float>(_gesture_last_point.y - _gesture_start_point.y);
-
-    // Convert the physical-screen gesture back into the rotated watch-face
-    // coordinate system so "horizontal" continues to mean horizontal to the
-    // user regardless of device orientation.
-    const float radians = _gesture_start_orientation_degrees * _degrees_to_radians;
-    const float cosine = std::cos(radians);
-    const float sine = std::sin(radians);
-    const int delta_x = static_cast<int>(std::lround(
-        cosine * raw_delta_x + sine * raw_delta_y));
-    const int delta_y = static_cast<int>(std::lround(
-        -sine * raw_delta_x + cosine * raw_delta_y));
-    const int abs_x = delta_x >= 0 ? delta_x : -delta_x;
-    const int abs_y = delta_y >= 0 ? delta_y : -delta_y;
-
-    // Only handle clear horizontal swipes.
-    if (abs_x < _gesture_min_distance || abs_x <= abs_y) {
-        return;
-    }
-
-    if (delta_x < 0) {
-        goNext();
-    } else {
-        goPrevious();
-    }
+    return !_moved && _face->tap();
 }
+
+}  // namespace view

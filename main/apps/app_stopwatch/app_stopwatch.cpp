@@ -4,17 +4,17 @@
  * SPDX-License-Identifier: MIT
  */
 #include "app_stopwatch.h"
+#include <icon_stopwatch.h>
 #include <hal/hal.h>
 #include <mooncake.h>
 #include <mooncake_log.h>
-#include <assets/assets.h>
 
 using namespace mooncake;
 
 AppStopWatch::AppStopWatch()
 {
     setAppInfo().name = "Stopwatch";
-    setAppInfo().icon = (void*)&icon_stopwatch;
+    setAppInfo().icon = const_cast<mcui::render::SurfaceView*>(&stopwatch_assets::icon_stopwatch);
 }
 
 // Called when the App is installed
@@ -29,10 +29,7 @@ void AppStopWatch::onOpen()
 
     _key_manager = std::make_unique<input::KeyManager>();
 
-    LvglLockGuard lock;
-
     _view = std::make_unique<view::StopwatchView>();
-    _view->init(lv_screen_active());
 }
 
 void AppStopWatch::onRunning()
@@ -43,9 +40,7 @@ void AppStopWatch::onRunning()
         return;
     }
 
-    LvglLockGuard lock;
-
-    _view->update(false);
+    _view->update();
 }
 
 void AppStopWatch::onClose()
@@ -53,8 +48,6 @@ void AppStopWatch::onClose()
     mclog::tagInfo(getAppInfo().name, "on close");
 
     _key_manager.reset();
-
-    LvglLockGuard lock;
 
     _view.reset();
 }

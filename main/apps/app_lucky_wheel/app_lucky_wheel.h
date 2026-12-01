@@ -25,6 +25,5 @@ public:
 
 private:
     std::unique_ptr<input::KeyManager> _key_manager;
-    std::unique_ptr<view::SelectionView> _selection_view;
-    std::unique_ptr<view::WheelView> _wheel_view;
+    std::unique_ptr<view::LuckyWheelView> _view;
 };

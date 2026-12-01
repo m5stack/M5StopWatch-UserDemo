@@ -1,164 +1,114 @@
 /*
  * SPDX-FileCopyrightText: 2026 M5Stack Technology CO LTD
- *
  * SPDX-License-Identifier: MIT
  */
 #pragma once
-#include <lvgl.h>
-#include <smooth_ui_toolkit.hpp>
-#include <uitk/short_namespace.hpp>
-#include <smooth_lvgl.hpp>
-#include <cstdint>
+#include <mooncake_ui/render/canvas.h>
+#include <mooncake_ui/render/compositor.h>
+#include <mooncake_ui/render/software_rasterizer.h>
+#include <array>
+#include <ctime>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
 namespace view {
 
-/**
- * @brief
- *
- */
-class WatchFaceBase {
-public:
-    virtual ~WatchFaceBase()                = default;
-    virtual void onCreate(lv_obj_t* parent) = 0;
-    virtual void onUpdate()                 = 0;
-    virtual void onDestroy()                = 0;
+struct WatchFaceFrame {
+    const std::tm& time;
+    mcui::render::Rect screen;
+    uint32_t elapsed_ms;
+    uint32_t dt_ms;
 };
 
-/**
- * @brief
- *
- */
-class WatchFaceClassic : public WatchFaceBase {
+class WatchFace {
 public:
-    void onCreate(lv_obj_t* parent) override;
-    void onUpdate() override;
-    void onDestroy() override;
-
-private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _click_mask;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _sub_panel;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _time_label;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _weekday_label;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _date_panel;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _date_label;
-    std::unique_ptr<uitk::lvgl_cpp::Canvas> _ticks;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _hour_hand;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _minute_hand;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _second_hand;
-    uint32_t _last_tick = 0;
-    int _display_mode   = 0;
-
-    void update();
-    void cycle_display_mode();
-    void apply_display_mode();
+    virtual ~WatchFace()                                                           = default;
+    virtual bool record(mcui::render::Canvas& canvas, const WatchFaceFrame& frame) = 0;
+    virtual bool tap()
+    {
+        return false;
+    }
+    virtual bool longPress()
+    {
+        return false;
+    }
+    virtual bool needsRedraw(uint32_t) const
+    {
+        return false;
+    }
 };
 
-class WatchFaceBigNumber : public WatchFaceBase {
-public:
-    void onCreate(lv_obj_t* parent) override;
-    void onUpdate() override;
-    void onDestroy() override;
+std::unique_ptr<WatchFace> makeClassicWatchFace();
+std::unique_ptr<WatchFace> makeNumberFlowWatchFace();
+std::unique_ptr<WatchFace> makeBigNumberWatchFace();
+std::unique_ptr<WatchFace> makeSimpleWatchFace();
+std::unique_ptr<WatchFace> makeMeridianWatchFace(const mcui::render::DisplayCaps& caps);
 
-private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _click_mask;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _hour_tens;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _hour_ones;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _minute_tens;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _minute_ones;
-    uint32_t _last_tick = 0;
-    int _palette_index  = 0;
+inline constexpr std::array<const char*, 7> WatchFaceWeekdays{"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+inline constexpr float WatchFacePi = 3.14159265f;
 
-    void update();
-    void cycle_palette();
-    void apply_palette();
-};
-
-class WatchFaceNumberFlow : public WatchFaceBase {
-public:
-    void onCreate(lv_obj_t* parent) override;
-    void onUpdate() override;
-    void onDestroy() override;
-
-private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _background_panel;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _click_mask;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _hour_panel;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _minute_panel;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _second_panel;
-    std::unique_ptr<uitk::lvgl_cpp::NumberFlow> _hour_flow;
-    std::unique_ptr<uitk::lvgl_cpp::NumberFlow> _minute_flow;
-    std::unique_ptr<uitk::lvgl_cpp::NumberFlow> _second_flow;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _date_label;
-    uint32_t _last_tick = 0;
-    int _theme_index    = 0;
-
-    void update();
-    void cycle_theme();
-    void apply_theme();
-};
-
-class WatchFaceSimple : public WatchFaceBase {
-public:
-    void onCreate(lv_obj_t* parent) override;
-    void onUpdate() override;
-    void onDestroy() override;
-
-private:
-    static void handleLongPressed(lv_event_t* e);
-
-    std::unique_ptr<uitk::lvgl_cpp::Container> _background_panel;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _click_mask;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _time_label;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _date_label;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _tips_label;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _second_ball;
-    uitk::AnimateValue _orbit_angle_anim;
-    uint32_t _last_tick           = 0;
-    uint32_t _tips_hide_tick      = 0;
-    int _theme_index              = 0;
-    bool _show_second_ball        = true;
-    bool _suppress_next_click     = false;
-    bool _show_tips               = true;
-    bool _orbit_angle_initialized = false;
-    float _orbit_angle_unwrapped  = 0.0f;
-
-    void update();
-    void apply_second_ball_state();
-    void setOrbitAngle(float angle);
-    void toggle_second_ball();
-    void cycle_theme();
-    void apply_theme();
-};
+void formatWatchFaceTime(char (&text)[6], const std::tm& time);
+void drawWatchFaceDate(mcui::render::Canvas& canvas, uint32_t id, mcui::render::Point center, const std::tm& time,
+                       mcui::render::Color color);
+void drawWatchFaceText(mcui::render::Canvas& canvas, uint32_t id, mcui::render::Point center, const char* text,
+                       const mcui::render::BitmapFont& font, mcui::render::Color color);
+mcui::render::Point watchFacePolar(mcui::render::Point center, float radius, float radians);
 
 class WatchFaceManager {
 public:
-    ~WatchFaceManager();
+    WatchFaceManager();
 
-    void init();
     void update();
     void goNext();
     void goPrevious();
 
 private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
-    std::vector<std::unique_ptr<WatchFaceBase>> _watch_faces;
-    int _next_index                 = -1;
-    int _current_index              = -1;
-    bool _gesture_pressing          = false;
-    lv_point_t _gesture_start_point = {0, 0};
-    lv_point_t _gesture_last_point  = {0, 0};
-    float _gesture_start_orientation_degrees = 0.0f;
+    static constexpr int16_t StripRows         = 16;
+    static constexpr size_t CommandCount       = 80;
+    static constexpr size_t VectorScratchWords = 1024;
+    static constexpr int FaceCount             = 5;
 
-    float _orientation_filtered_x = 0.0f;
-    float _orientation_filtered_y = -1.0f;
-    float _orientation_angle_degrees = 0.0f;
-    uint32_t _orientation_last_tick = 0;
-    bool _orientation_initialized = false;
+    const mcui::render::DisplayCaps _caps;
+    std::vector<uint16_t> _strip;
+    std::array<mcui::render::DrawCmd, CommandCount> _commands{};
+    std::array<mcui::render::DrawCmd, CommandCount> _previous{};
+    std::array<uint32_t, VectorScratchWords> _vector_scratch{};
+    mcui::render::DisplayList _list;
+    mcui::render::SoftwareRasterizer _rasterizer;
+    mcui::render::Compositor _compositor;
+    std::unique_ptr<uint16_t, decltype(&std::free)> _rotation_pixels{nullptr, std::free};
+    bool _rotation_allocation_failed = false;
+    bool _rotation_source_valid      = false;
+    uint32_t _rotation_version       = 0;
+    uint32_t _orientation_polled_at  = 0;
+    float _orientation_x             = 0;
+    float _orientation_y             = -1;
+    float _orientation               = 0;
+    float _rendered_orientation      = 0;
+    float _gesture_orientation       = 0;
+    bool _orientation_initialized    = false;
+    std::unique_ptr<WatchFace> _face;
+    std::unique_ptr<WatchFace> _inactive_meridian;
+    std::tm _time{};
+    std::time_t _second    = -1;
+    uint32_t _entered_at   = 0;
+    uint32_t _last_frame   = 0;
+    uint32_t _pressed_at   = 0;
+    int _current_index     = 0;
+    int _next_index        = 0;
+    bool _animating        = false;
+    bool _pressed          = false;
+    bool _wait_for_release = true;
+    bool _moved            = false;
+    bool _long_press       = false;
+    mcui::render::Point _start{};
+    mcui::render::Point _last{};
 
-    void update_orientation();
-    void update_gesture();
+    void updateOrientation(uint32_t now);
+    bool prepareRotationSurface();
+    bool updateGesture(bool pressed, mcui::render::Point point, uint32_t now);
+    void switchFace(int index, uint32_t now);
 };
 
 }  // namespace view

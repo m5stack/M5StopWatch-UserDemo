@@ -4,18 +4,18 @@
  * SPDX-License-Identifier: MIT
  */
 #include "app_alarm_clock.h"
+#include "view/trigger_alarm.h"
+#include <icon_clock.h>
 #include <hal/hal.h>
 #include <mooncake.h>
 #include <mooncake_log.h>
-#include <assets/assets.h>
-#include <smooth_lvgl.hpp>
 
 using namespace mooncake;
 
 AppAlarmClock::AppAlarmClock()
 {
     setAppInfo().name = "AlarmClock";
-    setAppInfo().icon = (void*)&icon_clock;
+    setAppInfo().icon = const_cast<mcui::render::SurfaceView*>(&stopwatch_assets::icon_clock);
 }
 
 void AppAlarmClock::onCreate()
@@ -28,29 +28,17 @@ void AppAlarmClock::onCreate()
         return;
     }
 
-    _alarm_clock->onTriggered().connect([this](const model::AlarmClock::AlarmTriggeredEvent& event) {
-        std::unique_ptr<view::AlarmTriggerView> trigger_view;
-        {
-            LvglLockGuard lock;
-            trigger_view = std::make_unique<view::AlarmTriggerView>();
-            trigger_view->init(event.time);
+    _alarm_clock->setTriggerCallback([](const model::AlarmClock::Time24& time) {
+        auto& hal         = GetHAL();
+        auto trigger_view = std::make_unique<view::AlarmTriggerView>(time);
+
+        hal.startAlarm();
+        while (!trigger_view->update()) {
+            hal.feedTheDog();
+            hal.delay(10);
         }
-
-        GetHAL().startAlarm();
-
-        // Block until confirmed
-        while (1) {
-            GetHAL().feedTheDog();
-            GetHAL().delay(100);
-
-            LvglLockGuard lock;
-            if (trigger_view->isConfirmed()) {
-                trigger_view.reset();
-                break;
-            }
-        }
-
-        GetHAL().stopAlarm();
+        hal.stopAlarm();
+        hal.invalidateMooncakeFrame();
     });
 }
 
@@ -60,11 +48,8 @@ void AppAlarmClock::onOpen()
 
     _key_manager = std::make_unique<input::KeyManager>();
 
-    LvglLockGuard lock;
-
     if (_alarm_clock) {
-        _list_view = std::make_unique<view::AlarmListView>(*_alarm_clock);
-        _list_view->init(lv_screen_active());
+        _view = std::make_unique<view::AlarmClockView>(*_alarm_clock);
     }
 }
 
@@ -79,26 +64,7 @@ void AppAlarmClock::onRunning()
         _alarm_clock->update();
     }
 
-    LvglLockGuard lock;
-
-    if (_list_view) {
-        _list_view->update();
-
-        if (_list_view->consumeAddRequested()) {
-            _list_view.reset();
-            _add_view = std::make_unique<view::AlarmAddView>();
-            _add_view->init(lv_screen_active());
-        }
-    }
-
-    if (_add_view && _add_view->isConfirmed() && _alarm_clock) {
-        auto time = _add_view->selectedTime();
-        _alarm_clock->addAlarm(time, true);
-
-        _add_view.reset();
-        _list_view = std::make_unique<view::AlarmListView>(*_alarm_clock);
-        _list_view->init(lv_screen_active());
-    }
+    if (_view) _view->update();
 }
 
 void AppAlarmClock::onSleeping()
@@ -114,10 +80,7 @@ void AppAlarmClock::onClose()
 
     _key_manager.reset();
 
-    LvglLockGuard lock;
-
-    _list_view.reset();
-    _add_view.reset();
+    _view.reset();
 }
 
 void AppAlarmClock::onDestroy()

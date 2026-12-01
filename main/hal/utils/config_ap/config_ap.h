@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -25,21 +26,14 @@ struct BadgeState {
     std::vector<SlotState> slots;
 };
 
-struct ImageData {
-    std::string contentType;
-    std::vector<uint8_t> data;
-};
-
 struct UploadRequest {
     std::size_t slot = 0;
-    std::string fileName;
-    std::string contentType;
     std::vector<uint8_t> data;
 };
 
 using UploadHandler    = std::function<bool(const UploadRequest&, std::string&)>;
 using StateHandler     = std::function<BadgeState()>;
-using ImageHandler     = std::function<bool(std::size_t, ImageData&, std::string&)>;
+using ImageHandler     = std::function<bool(std::size_t, std::vector<uint8_t>&, std::string&)>;
 using SetActiveHandler = std::function<bool(std::size_t, std::string&)>;
 using DeleteHandler    = std::function<bool(std::size_t, std::string&)>;
 

@@ -427,15 +427,15 @@ private:
             return ESP_FAIL;
         }
 
-        ImageData image;
+        std::vector<uint8_t> image;
         std::string message;
         if (!self->_callbacks.onGetImage(slot, image, message)) {
             httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, message.empty() ? "image not found" : message.c_str());
             return ESP_FAIL;
         }
 
-        httpd_resp_set_type(req, image.contentType.c_str());
-        httpd_resp_send(req, reinterpret_cast<const char*>(image.data.data()), image.data.size());
+        httpd_resp_set_type(req, "image/jpeg");
+        httpd_resp_send(req, reinterpret_cast<const char*>(image.data()), image.size());
         return ESP_OK;
     }
 
@@ -529,23 +529,6 @@ private:
         if (!parse_slot_from_query(req, upload_request.slot)) {
             httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing slot");
             return ESP_FAIL;
-        }
-
-        int header_length = httpd_req_get_hdr_value_len(req, "X-File-Name");
-        if (header_length > 0) {
-            std::string encoded_name(static_cast<std::size_t>(header_length) + 1, '\0');
-            if (httpd_req_get_hdr_value_str(req, "X-File-Name", encoded_name.data(), header_length + 1) == ESP_OK) {
-                encoded_name.resize(static_cast<std::size_t>(header_length));
-                upload_request.fileName = encoded_name;
-            }
-        }
-        if (upload_request.fileName.empty()) {
-            upload_request.fileName = "badge.jpg";
-        }
-
-        char content_type[64] = {};
-        if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type, sizeof(content_type)) == ESP_OK) {
-            upload_request.contentType = content_type;
         }
 
         upload_request.data.resize(static_cast<std::size_t>(req->content_len));

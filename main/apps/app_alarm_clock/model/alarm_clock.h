@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: MIT
  */
 #pragma once
+#include <hal/hal.h>
+#include <array>
 #include <cstdint>
 #include <functional>
-#include <hal/hal.h>
-#include <tools/event/signal.hpp>
-#include <tools/object_pool/object_pool.hpp>
-#include <uitk/short_namespace.hpp>
+#include <optional>
+#include <utility>
 
 namespace model {
 
@@ -22,12 +22,7 @@ public:
         bool isValid() const;
     };
 
-    struct AlarmTriggeredEvent {
-        int alarmId = -1;
-        Time24 time;
-    };
-
-    class Alarm : public uitk::Poolable {
+    class Alarm {
     public:
         Alarm(const Time24& time, bool enabled);
 
@@ -66,16 +61,22 @@ public:
     AlarmStorageSnapshot exportStorage();
     bool importStorage(const AlarmStorageSnapshot& snapshot, bool persistAfterImport = false);
 
-    uitk::Signal<const AlarmTriggeredEvent&>& onTriggered()
+    void setTriggerCallback(std::function<void(const Time24&)> callback)
     {
-        return _on_triggered;
+        _on_triggered = std::move(callback);
     }
 
 private:
+    void clearAlarms();
+    int insertAlarm(const Time24& time, bool enabled);
     bool persist();
 
-    uitk::ObjectPool<Alarm> _alarms;
-    uitk::Signal<const AlarmTriggeredEvent&> _on_triggered;
+    static constexpr auto Capacity = AlarmStorageSnapshot::maxAlarmCount;
+    std::array<std::optional<Alarm>, Capacity> _alarms{};
+    std::array<int, Capacity> _free_ids{};
+    std::size_t _slot_count = 0;
+    std::size_t _free_count = 0;
+    std::function<void(const Time24&)> _on_triggered;
     uint32_t _last_update_ms = 0;
 };
 

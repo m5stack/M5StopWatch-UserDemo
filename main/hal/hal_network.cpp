@@ -58,11 +58,10 @@ public:
         bool should_restart_sta    = false;
         {
             std::lock_guard<std::recursive_mutex> lock(_mutex);
-            const uint32_t now = millis();
-            should_fallback_to_ap =
-                _wifi_enabled && !_badge_active && _status.mode == Hal::WifiMode::Connecting &&
-                !_status.connected && deadline_expired(now, _station_deadline_ms);
-            should_restart_sta = _restart_station_requested && _wifi_enabled && !_badge_active;
+            const uint32_t now    = millis();
+            should_fallback_to_ap = _wifi_enabled && !_badge_active && _status.mode == Hal::WifiMode::Connecting &&
+                                    !_status.connected && deadline_expired(now, _station_deadline_ms);
+            should_restart_sta    = _restart_station_requested && _wifi_enabled && !_badge_active;
             if (should_restart_sta) {
                 _restart_station_requested = false;
             }
@@ -153,8 +152,8 @@ public:
         _status.ssid.clear();
         _status.ipAddress.clear();
         _status.apSsid.clear();
-        _status.apUrl        = "http://192.168.4.1";
-        _status.message      = "Badge edit AP";
+        _status.apUrl   = "http://192.168.4.1";
+        _status.message = "Badge edit AP";
     }
 
     void exit_badge_ap()
@@ -162,9 +161,9 @@ public:
         bool should_resume_wifi = false;
         {
             std::lock_guard<std::recursive_mutex> lock(_mutex);
-            _badge_active       = false;
-            _status.badgeMode   = false;
-            should_resume_wifi  = _wifi_enabled;
+            _badge_active      = false;
+            _status.badgeMode  = false;
+            should_resume_wifi = _wifi_enabled;
         }
 
         if (should_resume_wifi) {
@@ -202,9 +201,7 @@ private:
         config.station_scan_max_interval_seconds = 30;
 
         auto& wifi = WifiManager::GetInstance();
-        wifi.SetEventCallback([](WifiEvent event, const std::string& data) {
-            controller().handle_event(event, data);
-        });
+        wifi.SetEventCallback([](WifiEvent event, const std::string& data) { controller().handle_event(event, data); });
 
         if (!wifi.Initialize(config)) {
             std::lock_guard<std::recursive_mutex> lock(_mutex);
@@ -322,58 +319,58 @@ private:
         }
 
         switch (event) {
-        case WifiEvent::Scanning:
-            if (_wifi_enabled && _status.mode == Hal::WifiMode::Connecting) {
-                _status.message = "Scanning";
-            }
-            break;
-        case WifiEvent::Connecting:
-            if (_wifi_enabled) {
-                _status.mode      = Hal::WifiMode::Connecting;
-                _status.connected = false;
-                _status.ssid      = data;
-                _status.message   = "Connecting";
-            }
-            break;
-        case WifiEvent::Connected:
-            if (_wifi_enabled) {
-                auto& wifi              = WifiManager::GetInstance();
-                _station_deadline_ms    = 0;
-                _status.mode            = Hal::WifiMode::Connected;
-                _status.connected       = true;
-                _status.configMode      = false;
-                _status.ssid            = data.empty() ? wifi.GetSsid() : data;
-                _status.ipAddress       = wifi.GetIpAddress();
-                _status.message         = "Connected";
-            }
-            break;
-        case WifiEvent::Disconnected:
-            if (_wifi_enabled && _status.mode == Hal::WifiMode::Connected) {
-                _status.mode      = Hal::WifiMode::Connecting;
-                _status.connected = false;
-                _status.message   = "Disconnected";
-                _station_deadline_ms = millis() + _station_connect_timeout_ms;
-            }
-            break;
-        case WifiEvent::ConfigModeEnter:
-            if (_wifi_enabled) {
-                auto& wifi        = WifiManager::GetInstance();
-                _status.mode      = Hal::WifiMode::ConfigAp;
-                _status.connected = false;
-                _status.configMode = true;
-                _status.apSsid    = wifi.GetApSsid();
-                _status.apUrl     = wifi.GetApWebUrl();
-                _status.message   = "Setup AP";
-            }
-            break;
-        case WifiEvent::ConfigModeExit:
-            _status.configMode = false;
-            if (_wifi_enabled) {
-                _restart_station_requested = true;
-                _status.mode               = Hal::WifiMode::Connecting;
-                _status.message            = "Connecting";
-            }
-            break;
+            case WifiEvent::Scanning:
+                if (_wifi_enabled && _status.mode == Hal::WifiMode::Connecting) {
+                    _status.message = "Scanning";
+                }
+                break;
+            case WifiEvent::Connecting:
+                if (_wifi_enabled) {
+                    _status.mode      = Hal::WifiMode::Connecting;
+                    _status.connected = false;
+                    _status.ssid      = data;
+                    _status.message   = "Connecting";
+                }
+                break;
+            case WifiEvent::Connected:
+                if (_wifi_enabled) {
+                    auto& wifi           = WifiManager::GetInstance();
+                    _station_deadline_ms = 0;
+                    _status.mode         = Hal::WifiMode::Connected;
+                    _status.connected    = true;
+                    _status.configMode   = false;
+                    _status.ssid         = data.empty() ? wifi.GetSsid() : data;
+                    _status.ipAddress    = wifi.GetIpAddress();
+                    _status.message      = "Connected";
+                }
+                break;
+            case WifiEvent::Disconnected:
+                if (_wifi_enabled && _status.mode == Hal::WifiMode::Connected) {
+                    _status.mode         = Hal::WifiMode::Connecting;
+                    _status.connected    = false;
+                    _status.message      = "Disconnected";
+                    _station_deadline_ms = millis() + _station_connect_timeout_ms;
+                }
+                break;
+            case WifiEvent::ConfigModeEnter:
+                if (_wifi_enabled) {
+                    auto& wifi         = WifiManager::GetInstance();
+                    _status.mode       = Hal::WifiMode::ConfigAp;
+                    _status.connected  = false;
+                    _status.configMode = true;
+                    _status.apSsid     = wifi.GetApSsid();
+                    _status.apUrl      = wifi.GetApWebUrl();
+                    _status.message    = "Setup AP";
+                }
+                break;
+            case WifiEvent::ConfigModeExit:
+                _status.configMode = false;
+                if (_wifi_enabled) {
+                    _restart_station_requested = true;
+                    _status.mode               = Hal::WifiMode::Connecting;
+                    _status.message            = "Connecting";
+                }
+                break;
         }
     }
 
@@ -384,11 +381,11 @@ private:
     }
 
     std::recursive_mutex _mutex;
-    bool _initialized                = false;
-    bool _wifi_enabled               = false;
-    bool _badge_active               = false;
-    bool _restart_station_requested  = false;
-    uint32_t _station_deadline_ms    = 0;
+    bool _initialized               = false;
+    bool _wifi_enabled              = false;
+    bool _badge_active              = false;
+    bool _restart_station_requested = false;
+    uint32_t _station_deadline_ms   = 0;
     Hal::WifiStatus _status;
 
     friend NetworkController& get_network_controller();

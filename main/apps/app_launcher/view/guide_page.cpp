@@ -4,26 +4,38 @@
  * SPDX-License-Identifier: MIT
  */
 #include "view.h"
-#include <mooncake_log.h>
-#include <assets/assets.h>
-#include <functional>
-#include <cstdint>
-#include <vector>
 
-using namespace view;
-using namespace uitk;
-using namespace uitk::lvgl_cpp;
+#include <go_home_guide.h>
+#include <hal/hal.h>
+#include <memory>
+#include <mooncake_ui/render/canvas.h>
+#include <mooncake_ui/render/compositor.h>
+#include <mooncake_ui/render/software_rasterizer.h>
+#include <new>
 
-GuidePage::GuidePage()
+bool view::draw_launcher_guide()
 {
-    _panel = std::make_unique<Container>(lv_screen_active());
-    _panel->setBgColor(lv_color_black());
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(466, 466);
-    _panel->setBorderWidth(0);
-    _panel->setRadius(0);
+    using namespace mcui::render;
+    constexpr int16_t StripRows = 16;
+    auto& backend               = GetHAL().getMooncakeDisplay();
+    const auto caps             = backend.Caps();
+    auto pixels                 = std::unique_ptr<uint16_t[]>(new (std::nothrow) uint16_t[caps.width * StripRows]);
+    if (!pixels) return false;
 
-    _img = std::make_unique<Image>(_panel->get());
-    _img->setSrc(&go_home_guide);
-    _img->align(LV_ALIGN_CENTER, 0, 0);
+    DrawCmd command{};
+    DisplayList list(&command, 1);
+    Canvas canvas(list, {0, 0, caps.width, caps.height});
+    const auto& image = stopwatch_assets::go_home_guide;
+    if (!canvas.BlitSurface(1, image,
+                            {int16_t((caps.width - image.width) / 2), int16_t((caps.height - image.height) / 2)})) {
+        return false;
+    }
+
+    SoftwareRasterizer rasterizer;
+    Compositor compositor(backend, rasterizer,
+                          {
+                              .mode            = RenderMode::kPartialStrip,
+                              .primary_surface = {pixels.get(), caps.width, StripRows, caps.width, caps.format},
+                          });
+    return compositor.RenderFrame(list).status == RenderStatus::kOk;
 }

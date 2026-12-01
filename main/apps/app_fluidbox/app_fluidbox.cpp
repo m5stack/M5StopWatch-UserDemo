@@ -6,7 +6,7 @@
 #include "app_fluidbox.h"
 #include "FluidBoxConfig.h"
 
-#include <assets/assets.h>
+#include <icon_fluidbox.h>
 #include <hal/hal.h>
 #include <mooncake_log.h>
 #include <esp_timer.h>
@@ -27,7 +27,7 @@ AppFluidBox::AppFluidBox()
 {
     setAppInfo().name = "FluidBox";
 
-    setAppInfo().icon = (void*)&fluidbox_icon;
+    setAppInfo().icon = const_cast<mcui::render::SurfaceView*>(&stopwatch_assets::icon_fluidbox);
 }
 
 void AppFluidBox::onCreate()
@@ -41,18 +41,11 @@ void AppFluidBox::onOpen()
 
     _key_manager = std::make_unique<input::KeyManager>();
 
-    // FluidBox draws directly with M5GFX. Stop the LVGL worker and take/release
-    // its mutex once as a barrier so no in-flight LVGL flush can overlap our
-    // direct framebuffer ownership.
-    GetHAL().stopLvglUpdate();
-    if (GetHAL().lvglLock()) {
-        GetHAL().lvglUnlock();
-    }
-
-    auto& display = GetHAL().getDisplay();
-    display.startWrite();
+    auto& hal     = GetHAL();
+    auto& display = hal.getDisplay();
+    hal.beginDisplayFrame();
     display.fillScreen(TFT_BLACK);
-    display.endWrite();
+    hal.presentDisplayFrame();
 
     // The solver owns more than 100 KB of fixed working arrays, so keep it
     // allocated only while this demo is actually open.
@@ -62,34 +55,27 @@ void AppFluidBox::onOpen()
         mclog::tagError(getAppInfo().name, "failed to allocate FluidBox solver");
     }
 
-    const int64_t now = esp_timer_get_time();
-    _next_imu_micros = now;
+    const int64_t now       = esp_timer_get_time();
+    _next_imu_micros        = now;
     _next_simulation_micros = now;
-    _next_render_micros = now;
-    _last_imu_micros = 0;
-    _touch_down = false;
+    _next_render_micros     = now;
+    _last_imu_micros        = 0;
+    _touch_down             = false;
 
     _render_stopped = xSemaphoreCreateBinary();
     _render_running.store(_fluid_ready);
 
     if (_fluid_ready && _render_stopped != nullptr) {
-        const BaseType_t app_core = xPortGetCoreID();
+        const BaseType_t app_core    = xPortGetCoreID();
         const BaseType_t render_core = app_core == 0 ? 1 : 0;
-        const BaseType_t result = xTaskCreatePinnedToCore(
-            renderTaskEntry,
-            "fluid-render",
-            cfg::kRenderTaskStackBytes,
-            this,
-            cfg::kRenderTaskPriority,
-            &_render_task,
-            render_core);
-        _render_task_created = result == pdPASS;
+        const BaseType_t result = xTaskCreatePinnedToCore(renderTaskEntry, "fluid-render", cfg::kRenderTaskStackBytes,
+                                                          this, cfg::kRenderTaskPriority, &_render_task, render_core);
+        _render_task_created    = result == pdPASS;
     } else {
         _render_task_created = false;
     }
 
-    mclog::tagInfo(getAppInfo().name, "fluid ready: {}, render task: {}",
-                   _fluid_ready, _render_task_created);
+    mclog::tagInfo(getAppInfo().name, "fluid ready: {}, render task: {}", _fluid_ready, _render_task_created);
 }
 
 void AppFluidBox::onRunning()
@@ -140,7 +126,7 @@ void AppFluidBox::onClose()
         xSemaphoreTake(_render_stopped, portMAX_DELAY);
     }
 
-    _render_task = nullptr;
+    _render_task         = nullptr;
     _render_task_created = false;
 
     if (_render_stopped != nullptr) {
@@ -149,22 +135,12 @@ void AppFluidBox::onClose()
     }
 
     _fluid_ready = false;
-    _touch_down = false;
+    _touch_down  = false;
     _fluid.reset();
     _key_manager.reset();
 
-    auto& display = GetHAL().getDisplay();
-    display.startWrite();
-    display.fillScreen(TFT_BLACK);
-    display.endWrite();
-
-    // Hand display ownership back to LVGL. Mark the active screen dirty so the
-    // launcher repaint is never dependent on stale framebuffer contents.
-    if (GetHAL().lvglLock()) {
-        lv_obj_invalidate(lv_screen_active());
-        GetHAL().lvglUnlock();
-    }
-    GetHAL().startLvglUpdate();
+    // The render task has released the framebuffer. Invalidate the launcher's cached frame.
+    GetHAL().invalidateMooncakeFrame();
 }
 
 void AppFluidBox::renderTaskEntry(void* arg)
@@ -180,15 +156,14 @@ void AppFluidBox::renderTaskEntry(void* arg)
 
 void AppFluidBox::renderLoop()
 {
-    const int64_t period = periodMicros(cfg::kRenderHz);
+    const int64_t period    = periodMicros(cfg::kRenderHz);
     int64_t nextFrameMicros = esp_timer_get_time();
 
     while (_render_running.load()) {
         const int64_t now = esp_timer_get_time();
         if (now < nextFrameMicros) {
-            const int64_t remainingMicros = nextFrameMicros - now;
-            const TickType_t remainingTicks =
-                pdMS_TO_TICKS(static_cast<uint32_t>(remainingMicros / 1000));
+            const int64_t remainingMicros   = nextFrameMicros - now;
+            const TickType_t remainingTicks = pdMS_TO_TICKS(static_cast<uint32_t>(remainingMicros / 1000));
             if (remainingTicks > 1) {
                 vTaskDelay(remainingTicks - 1);
             } else {
@@ -208,15 +183,16 @@ void AppFluidBox::renderLoop()
 
 void AppFluidBox::renderFrame()
 {
-    auto& display = GetHAL().getDisplay();
+    auto& hal     = GetHAL();
+    auto& display = hal.getDisplay();
 
-    display.startWrite();
+    hal.beginDisplayFrame();
     if (_fluid_ready) {
         _fluid->render(display);
     } else {
         display.fillScreen(TFT_BLACK);
     }
-    display.endWrite();
+    hal.presentDisplayFrame();
 }
 
 void AppFluidBox::updateImu(int64_t nowMicros)
@@ -233,26 +209,17 @@ void AppFluidBox::updateImu(int64_t nowMicros)
     // Hal::updateImuData() already exposes the BMI270 in the StopWatch demo's
     // display-oriented X/Y convention, so FluidBoxConfig disables its former
     // M5Unified-side X/Y swap.
-    _fluid->setImuSample(
-        imu.accelX,
-        imu.accelY,
-        imu.accelZ,
-        imu.gyroX,
-        imu.gyroY,
-        imu.gyroZ,
-        dt);
+    _fluid->setImuSample(imu.accelX, imu.accelY, imu.accelZ, imu.gyroX, imu.gyroY, imu.gyroZ, dt);
 }
 
 void AppFluidBox::updateTouch()
 {
-    const auto touch = GetHAL().getTouchPoint();
+    const auto touch      = GetHAL().getTouchPoint();
     const bool touch_down = touch.num > 0 && touch.x >= 0 && touch.y >= 0;
 
     if (touch_down && !_touch_down && _fluid_ready) {
-        const bool displaced =
-            _fluid->applyTouchImpulse(static_cast<float>(touch.x), static_cast<float>(touch.y));
-        if (displaced && cfg::kTouchVibrationDurationMs > 0 &&
-            cfg::kTouchVibrationStrength > 0) {
+        const bool displaced = _fluid->applyTouchImpulse(static_cast<float>(touch.x), static_cast<float>(touch.y));
+        if (displaced && cfg::kTouchVibrationDurationMs > 0 && cfg::kTouchVibrationStrength > 0) {
             GetHAL().vibrate(cfg::kTouchVibrationDurationMs, cfg::kTouchVibrationStrength);
         }
     }

@@ -5,19 +5,20 @@
  */
 #pragma once
 #include "utils/button/Button_Class.hpp"
+#include <hal/touch_contacts.h>
+#include <hal/wifi_status.h>
 #include <apps/common/common.h>
 #include <memory>
 #include <cstdint>
 #include <string>
-#include <lvgl.h>
 #include <functional>
-#include <smooth_ui_toolkit.hpp>
-#include <uitk/short_namespace.hpp>
-#include <smooth_lvgl.hpp>
 #include <i2c_bus.h>
 #include <string_view>
 #include <array>
+#include <atomic>
+#include <freertos/FreeRTOS.h>
 #include <M5GFX.h>
+#include <mooncake_ui/render/owned_surface.h>
 
 /**
  * @brief
@@ -100,48 +101,10 @@ struct DateYmd {
  * @brief
  *
  */
-class BootLogo {
-public:
-    BootLogo()
-    {
-        _panel = std::make_unique<uitk::lvgl_cpp::Container>(lv_screen_active());
-        _panel->setSize(466, 466);
-        _panel->setAlign(LV_ALIGN_CENTER);
-        _panel->setBorderWidth(0);
-        _panel->setBgOpa(0);
-        _panel->setPaddingAll(0);
-        _panel->setBgColor(lv_color_black());
+namespace mcui::render {
+class IDisplayBackend;
+}
 
-        _label_logo = std::make_unique<uitk::lvgl_cpp::Label>(_panel->get());
-        _label_logo->setTextFont(&lv_font_montserrat_28);
-        _label_logo->setTextColor(lv_color_hex(0xFFFFFF));
-        _label_logo->align(LV_ALIGN_CENTER, 0, -14);
-        _label_logo->setText("StopWatch");
-
-        _label_msg = std::make_unique<uitk::lvgl_cpp::Label>(_panel->get());
-        _label_msg->setTextFont(&lv_font_montserrat_16);
-        _label_msg->setTextColor(lv_color_hex(0xBFBFBF));
-        _label_msg->align(LV_ALIGN_CENTER, 0, 14);
-        _label_msg->setText("Starting up ...");
-
-        _label_version = std::make_unique<uitk::lvgl_cpp::Label>(_panel->get());
-        _label_version->setTextFont(&lv_font_montserrat_14);
-        _label_version->setTextColor(lv_color_hex(0x8B8B8B));
-        _label_version->align(LV_ALIGN_BOTTOM_MID, 0, -12);
-        _label_version->setText(common::FirmwareVersion);
-    }
-
-private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _label_logo;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _label_msg;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _label_version;
-};
-
-/**
- * @brief
- *
- */
 class Hal {
 public:
     void init();
@@ -156,9 +119,9 @@ public:
     void factoryReset();
 
     /* ---------------------------------- Power --------------------------------- */
+    void setPowerLed(bool enabled);
     uint8_t getBatteryLevel();
     bool isBatteryCharging(bool strict = false);
-    void setPowerLed(bool enabled);
 
     /* --------------------------------- Display -------------------------------- */
     void setBackLightBrightness(int brightness, bool saveToSettings = false);
@@ -166,16 +129,17 @@ public:
 
     // M5GFX
     LGFX_Device& getDisplay();
-    LGFX_Sprite& getCanvas();
-    void updateCanvas();
-
-    // Lvgl
-    lv_indev_t* lvTouchpad = nullptr;
-    std::unique_ptr<BootLogo> bootLogo;
-    bool lvglLock();
-    void lvglUnlock();
-    void startLvglUpdate();
-    void stopLvglUpdate();
+    // Bracket a complete direct-drawn frame while automatic display updates are paused.
+    void beginDisplayFrame();
+    void presentDisplayFrame();
+    mcui::render::IDisplayBackend& getMooncakeDisplay();
+    void invalidateMooncakeFrame()
+    {
+        _mooncake_frame_overwritten = true;
+    }
+    // The foreground owner uses a consumed invalidation to cancel any pending touch.
+    bool refreshMooncakeFrameIfNeeded(mcui::render::Compositor& compositor);
+    void runDisplayProbe();
 
     /* ---------------------------------- Touch --------------------------------- */
     struct TouchPoint {
@@ -184,6 +148,8 @@ public:
         int y   = -1;
     };
     TouchPoint getTouchPoint();
+    input::TouchContacts getTouchContacts();
+    bool supportsMultiTouch() const;
 
     /* ---------------------------------- Audio --------------------------------- */
     void setSpeakerVolume(int volume, bool saveToSettings = false);
@@ -219,10 +185,7 @@ public:
         float gyroZ  = 0.0f;
     };
     void updateImuData();
-    const ImuData& getImuData() const
-    {
-        return _imu_data;
-    }
+    ImuData getImuData() const;
 
     /* ---------------------------------- Time ---------------------------------- */
     void syncRtcTimeToSystem();
@@ -253,46 +216,36 @@ public:
     const ButtonConfig& getButtonConfig(bool loadFromSettings = false);
 
     /* ---------------------------------- Wi-Fi --------------------------------- */
-    enum class WifiMode {
-        Off,
-        Connecting,
-        Connected,
-        ConfigAp,
-        BadgeAp,
-        Error,
-    };
-
-    struct WifiStatus {
-        bool enabled    = false;
-        WifiMode mode   = WifiMode::Off;
-        bool connected  = false;
-        bool configMode = false;
-        bool badgeMode  = false;
-        std::string ssid;
-        std::string ipAddress;
-        std::string apSsid;
-        std::string apUrl;
-        std::string message;
-    };
-
+    using WifiMode   = stopwatch::WifiMode;
+    using WifiStatus = stopwatch::WifiStatus;
     void setWifiEnabled(bool enabled, bool saveToSettings = true);
     bool isWifiEnabled(bool loadFromSettings = false);
     WifiStatus getWifiStatus();
 
     /* ---------------------------------- Badge --------------------------------- */
-    bool loadBadgeImage(lv_obj_t* image);
-    bool loadNextBadgeImage(lv_obj_t* image);
-    bool loadPreviousBadgeImage(lv_obj_t* image);
+    bool loadBadgeImage(mcui::render::OwnedSurface& image, mcui::render::PixelFormat format, int direction);
     void startBadgeEditModeViaAp(std::function<void(std::string_view)> onLog);
 
     /* ---------------------------------- Guide --------------------------------- */
     bool shouldShowGuide();
 
 private:
+    bool _mooncake_frame_overwritten             = false;
     static constexpr std::string_view SettingsNs = "system";
 
-    i2c_bus_handle_t _i2c_bus = nullptr;
+    struct TouchSample {
+        TouchPoint point;
+        input::TouchContacts contacts;
+        uint32_t sampled_at = 0;
+        bool valid          = false;
+    };
+
+    i2c_bus_handle_t _i2c_bus        = nullptr;
+    mutable portMUX_TYPE _input_lock = portMUX_INITIALIZER_UNLOCKED;
+    TouchSample _touch_sample;
     ImuData _imu_data;
+    std::atomic_bool _imu_requested{false};
+    std::atomic_bool _input_fallback{false};
     ButtonConfig _btn_config;
     AudioSpectrumFrame _audio_spectrum;
     int _bl_brightness = 80;
@@ -307,9 +260,16 @@ private:
     void ioe_speaker_enable(bool enable);
     void display_init();
     void touchpad_init();
-    void lvgl_init();
+    bool sample_touch(TouchSample& sample);
+    void input_sampler_init();
+    void input_sampler_loop();
+    TouchSample touch_snapshot();
+    TouchSample current_touch_sample();
+    void report_input_probe();
+    void showBootLogo();
     void audio_init();
     void imu_init();
+    void sample_imu();
     void rtc_init();
     void button_init();
     void fs_init();
@@ -320,19 +280,3 @@ private:
 };
 
 Hal& GetHAL();
-
-/**
- * @brief
- *
- */
-class LvglLockGuard {
-public:
-    LvglLockGuard()
-    {
-        GetHAL().lvglLock();
-    }
-    ~LvglLockGuard()
-    {
-        GetHAL().lvglUnlock();
-    }
-};

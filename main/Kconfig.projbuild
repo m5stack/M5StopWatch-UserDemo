@@ -1,0 +1,33 @@
+config STOPWATCH_FFT_VECTOR
+    bool
+    default y
+    select MCUI_RENDER_VECTOR
+
+config STOPWATCH_BADGE_CODECS
+    bool
+    default y
+    select MCUI_RENDER_CODEC_JPEG
+
+menu "StopWatch diagnostics"
+
+    config STOPWATCH_DISPLAY_PROBE
+        bool "Boot into the mooncake-ui display probe"
+        default n
+        help
+            Give the probe exclusive access to the CO5300 and log idle,
+            local-refresh and full-refresh statistics on the console.
+
+    config STOPWATCH_INPUT_PROBE
+        bool "Log touch and IMU snapshots in the display probe"
+        depends on STOPWATCH_DISPLAY_PROBE
+        default n
+
+    config STOPWATCH_LAUNCHER_PROFILE
+        bool "Replay and measure Launcher animations on startup"
+        depends on !STOPWATCH_DISPLAY_PROBE
+        default n
+        help
+            Replay status-bar and carousel animations through the normal Launcher
+            and emit buffered frame timings over serial.
+
+endmenu

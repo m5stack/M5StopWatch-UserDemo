@@ -5,155 +5,239 @@
  */
 #include "view.h"
 
-#include <assets/assets.h>
-
-using namespace view;
-using namespace uitk::lvgl_cpp;
+#include <algorithm>
+#include <hal/hal.h>
+#include <UiMontserrat24.h>
+#include <LauncherTitleFont.h>
+#include <mooncake_ui/render/canvas.h>
 
 namespace {
 
-constexpr int _panel_size           = 466;
-constexpr int _hint_width           = 320;
-constexpr int _dialog_width         = 404;
-constexpr int _dialog_height        = 202;
-constexpr int _dialog_button_width  = 148;
-constexpr int _dialog_button_height = 63;
+using namespace mcui::render;
 
-constexpr uint32_t _dialog_bg_color      = 0x2B2B2B;
-constexpr uint32_t _dialog_border_color  = 0x6A6A6A;
-constexpr uint32_t _dialog_confirm_color = 0x4AD78C;
-constexpr uint32_t _dialog_cancel_color  = 0x515151;
-constexpr uint32_t _label_color          = 0xFFFFFF;
-constexpr uint32_t _confirm_text_color   = 0x0F5831;
-constexpr uint32_t _hint_text_color      = 0xD9D9D9;
+constexpr auto Black            = Color::FromHex(0x000000);
+constexpr auto White            = Color::FromHex(0xffffff);
+constexpr auto Hint             = Color::FromHex(0xd9d9d9);
+constexpr auto Panel            = Color::FromHex(0x2b2b2b);
+constexpr auto Border           = Color::FromHex(0x6a6a6a);
+constexpr auto Confirm          = Color::FromHex(0x4ad78c);
+constexpr auto ConfirmText      = Color::FromHex(0x0f5831);
+constexpr auto Cancel           = Color::FromHex(0x515151);
+constexpr int16_t LabelWidth    = 320;
+constexpr int PressTransitionMs = 80;
+constexpr std::size_t TextBytes = sizeof(DrawCmd::payload.text.text) - 1;
+constexpr std::size_t MaxLines  = 8;
+
+Rect centered(Rect parent, int16_t width, int16_t height, int x_offset = 0, int y_offset = 0)
+{
+    return {int16_t(parent.x + parent.width / 2 - width / 2 + x_offset),
+            int16_t(parent.y + parent.height / 2 - height / 2 + y_offset), width, height};
+}
+
+Rect dialog_bounds(Rect screen)
+{
+    return centered(screen, 404, 202);
+}
+
+Rect button_bounds(Rect dialog, bool confirm)
+{
+    return centered(dialog, 148, 63, confirm ? -92 : 92, 36);
+}
+
+Color pressed_color(Color color, int press_ms)
+{
+    const int alpha  = press_ms * 35 / PressTransitionMs;
+    const auto shade = [alpha](uint8_t channel) { return uint8_t((channel * (255 - alpha) + 127) / 255); };
+    return Color::FromRgb(shade(color.r), shade(color.g), shade(color.b));
+}
+
+void draw_button(mcui::render::Canvas& canvas, uint32_t id, Rect box, Color color, int press_ms)
+{
+    const int grow     = (press_ms * 2 + PressTransitionMs / 2) / PressTransitionMs;
+    const auto pressed = centered(box, box.width + 2 * grow, box.height + 2 * grow);
+    canvas.RoundRect(id, pressed, pressed.height / 2, pressed_color(color, press_ms));
+}
+
+int text_width(std::string_view text, const BitmapFont& font)
+{
+    return font.MeasureText(text.data(), text.size()).width;
+}
+
+void draw_label(mcui::render::Canvas& canvas, uint32_t id, Rect box, const char* text, Color color)
+{
+    const auto width  = text_width(text, UiMontserrat24);
+    const auto bounds = centered(box, width, UiMontserrat24.line_height);
+    canvas.Text(id, {bounds.x, bounds.y}, text, UiMontserrat24, color);
+}
+
+std::size_t line_length(std::string_view text)
+{
+    const auto newline   = text.find('\n');
+    const auto paragraph = text.substr(0, newline);
+    if (text_width(paragraph, UiMontserrat24) <= LabelWidth) return paragraph.size();
+
+    std::size_t fit        = 0;
+    std::size_t last_space = 0;
+    while (fit < paragraph.size() && text_width(paragraph.substr(0, fit + 1), UiMontserrat24) <= LabelWidth) {
+        if (paragraph[fit] == ' ') last_space = fit;
+        ++fit;
+    }
+    // The original label includes the wrap space in its centered line width.
+    return last_space > 0 ? last_space + 1 : fit;
+}
+
+void draw_message(mcui::render::Canvas& canvas, Rect screen, std::string_view message, Color color)
+{
+    std::array<std::string_view, MaxLines> lines{};
+    std::size_t count = 0;
+    while (!message.empty() && count < lines.size()) {
+        const auto length = line_length(message);
+        lines[count++]    = message.substr(0, length);
+        message.remove_prefix(length);
+        if (!message.empty() && (message.front() == ' ' || message.front() == '\n')) {
+            message.remove_prefix(1);
+        }
+    }
+    const auto box = centered(screen, LabelWidth, UiMontserrat24.line_height * count);
+    uint32_t id    = 10;
+    for (std::size_t line = 0; line < count; ++line) {
+        auto text   = lines[line];
+        int x       = screen.width / 2 - text_width(text, UiMontserrat24) / 2;
+        const int y = box.y + line * UiMontserrat24.line_height;
+        while (!text.empty()) {
+            const auto slice = text.substr(0, TextBytes);
+            std::array<char, TextBytes + 1> chunk{};
+            slice.copy(chunk.data(), slice.size());
+            canvas.Text(id++, {int16_t(x), int16_t(y)}, chunk.data(), UiMontserrat24, color);
+            x += text_width(slice, UiMontserrat24);
+            text.remove_prefix(slice.size());
+        }
+    }
+}
 
 }  // namespace
 
-void EditBadgeDialog::init(lv_obj_t* parent)
+namespace view {
+
+BadgeView::BadgeView()
+    : _caps(GetHAL().getMooncakeDisplay().Caps()),
+      _gesture({_caps.width, _caps.height}, {.drag_threshold_px = 10, .long_press_ms = 400}),
+      _strip(_caps.width * StripRows),
+      _list(_commands.data(), _commands.size()),
+      _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
+                  {.mode              = RenderMode::kPartialStrip,
+                   .primary_surface   = {_strip.data(), _caps.width, StripRows, _caps.width, _caps.format},
+                   .prev_cmd_storage  = _previous.data(),
+                   .prev_cmd_capacity = _previous.size()})
 {
-    _is_confirmed = false;
-    _is_cancelled = false;
-
-    _panel = std::make_unique<Container>(parent);
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_dialog_width, _dialog_height);
-    _panel->setBgColor(lv_color_hex(_dialog_bg_color));
-    _panel->setBgOpa(LV_OPA_COVER);
-    _panel->setBorderColor(lv_color_hex(_dialog_border_color));
-    _panel->setBorderWidth(3);
-    _panel->setRadius(58);
-    _panel->setPaddingAll(0);
-    _panel->moveForeground();
-
-    _label = std::make_unique<Label>(_panel->get());
-    _label->setText("Enter badge edit?");
-    _label->setTextFont(&MontserratSemiBold26);
-    _label->setTextColor(lv_color_hex(_label_color));
-    _label->align(LV_ALIGN_TOP_LEFT, 49, 40);
-
-    _confirm_button = std::make_unique<Button>(_panel->get());
-    _confirm_button->setSize(_dialog_button_width, _dialog_button_height);
-    _confirm_button->align(LV_ALIGN_CENTER, -92, 36);
-    _confirm_button->setRadius(LV_RADIUS_CIRCLE);
-    _confirm_button->setBorderWidth(0);
-    _confirm_button->setShadowWidth(0);
-    _confirm_button->setBgColor(lv_color_hex(_dialog_confirm_color));
-    _confirm_button->label().setText("Edit");
-    _confirm_button->label().setTextFont(&lv_font_montserrat_24);
-    _confirm_button->label().setTextColor(lv_color_hex(_confirm_text_color));
-    _confirm_button->label().align(LV_ALIGN_CENTER, 0, 0);
-    _confirm_button->onClick().connect([this]() { _is_confirmed = true; });
-
-    _cancel_button = std::make_unique<Button>(_panel->get());
-    _cancel_button->setSize(_dialog_button_width, _dialog_button_height);
-    _cancel_button->align(LV_ALIGN_CENTER, 92, 36);
-    _cancel_button->setRadius(LV_RADIUS_CIRCLE);
-    _cancel_button->setBorderWidth(0);
-    _cancel_button->setShadowWidth(0);
-    _cancel_button->setBgColor(lv_color_hex(_dialog_cancel_color));
-    _cancel_button->label().setText("Cancel");
-    _cancel_button->label().setTextFont(&lv_font_montserrat_24);
-    _cancel_button->label().setTextColor(lv_color_hex(_label_color));
-    _cancel_button->label().align(LV_ALIGN_CENTER, 0, 0);
-    _cancel_button->onClick().connect([this]() { _is_cancelled = true; });
 }
 
-void BadgeView::init(lv_obj_t* parent)
+void BadgeView::loadImage(int direction)
 {
-    _edit_requested = false;
-
-    _panel = std::make_unique<Container>(parent);
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_panel_size, _panel_size);
-    _panel->setRadius(0);
-    _panel->setBorderWidth(0);
-    _panel->setPaddingAll(0);
-    _panel->setBgColor(lv_color_black());
-    _panel->setBgOpa(LV_OPA_COVER);
-    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-    _panel->addEventCb(handleBadgeLongPressed, LV_EVENT_LONG_PRESSED, this);
-
-    _image = std::make_unique<Image>(_panel->get());
-    _image->align(LV_ALIGN_CENTER, 0, 0);
-
-    _edit_hint_label = std::make_unique<Label>(_panel->get());
-    _edit_hint_label->setText("Tap and hold to change image");
-    _edit_hint_label->setTextFont(&lv_font_montserrat_24);
-    _edit_hint_label->setTextColor(lv_color_hex(_hint_text_color));
-    _edit_hint_label->setWidth(_hint_width);
-    _edit_hint_label->setTextAlign(LV_TEXT_ALIGN_CENTER);
-    _edit_hint_label->align(LV_ALIGN_CENTER, 0, 0);
-    _edit_hint_label->setHidden(true);
+    _has_image = GetHAL().loadBadgeImage(_image, _caps.format, direction);
+    ++_image_version;
+    render();
 }
 
-void BadgeView::setShowEditHint(bool show)
+bool BadgeView::update()
 {
-    if (_edit_hint_label) {
-        _edit_hint_label->setHidden(!show);
+    using namespace mcui::core;
+
+    if (GetHAL().refreshMooncakeFrameIfNeeded(_compositor)) {
+        _touch_down = false;
+        _gesture.Reset();
+        _buttons        = {};
+        _press_progress = {};
+        render();
+    }
+    const auto touch     = GetHAL().getTouchPoint();
+    const Point point    = touch.num > 0 ? Point{int16_t(touch.x), int16_t(touch.y)} : _touch;
+    const auto now       = GetHAL().millis();
+    const bool has_input = touch.num > 0 || _touch_down;
+    const auto type      = touch.num == 0 ? InputEventType::kPointerUp
+                           : _touch_down  ? InputEventType::kPointerMove
+                                          : InputEventType::kPointerDown;
+    const InputEvent input{type, now, point};
+    _touch       = point;
+    _touch_down  = touch.num > 0;
+    const int dt = std::min<uint32_t>(now - _last_update, PressTransitionMs);
+    _last_update = now;
+
+    if (!_confirming) {
+        if (has_input) _gesture.ProcessPointer(input, nullptr, 0);
+        // At the threshold Tick emits progress followed by the long-press event.
+        GestureEvent events[2]{};
+        if (_gesture.Tick(now, events, std::size(events)) == 2 && events[1].type == GestureType::kLongPress) {
+            _gesture.Reset();
+            _confirming = true;
+            render();
+        }
+        return false;
     }
 
-    if (_image) {
-        _image->setHidden(show);
+    bool repaint      = false;
+    const Rect dialog = dialog_bounds({0, 0, _caps.width, _caps.height});
+    for (std::size_t i = 0; i < _buttons.size(); ++i) {
+        const bool edit   = i == 0;
+        const auto bounds = button_bounds(dialog, edit);
+        auto button_input = input;
+        if (type == InputEventType::kPointerMove && !bounds.Contains({point.x, point.y, 1, 1})) {
+            button_input.type = InputEventType::kPointerUp;
+        }
+        const auto tapped = UpdateClickable({.id = WidgetId(i + 1), .bounds = bounds}, &_buttons[i],
+                                            has_input ? &button_input : nullptr, nullptr, 0, false);
+        if (tapped.clicked) {
+            _confirming     = false;
+            _buttons        = {};
+            _press_progress = {};
+            if (!edit) render();
+            return edit;
+        }
+        const int next = std::clamp(_press_progress[i] + (tapped.pressed ? dt : -dt), 0, PressTransitionMs);
+        repaint |= next != _press_progress[i];
+        _press_progress[i] = next;
     }
+    if (repaint) render();
+    return false;
 }
 
-void BadgeView::update()
+void BadgeView::showEditorMessage(std::string_view message)
 {
-    if (!_edit_dialog) {
-        return;
-    }
-
-    if (_edit_dialog->isConfirmed()) {
-        _edit_requested = true;
-        _edit_dialog.reset();
-        return;
-    }
-
-    if (_edit_dialog->isCancelled()) {
-        _edit_dialog.reset();
-    }
+    const std::lock_guard lock(_editor_mutex);
+    render(true, message);
 }
 
-bool BadgeView::consumeEditRequested()
+void BadgeView::render(bool editor, std::string_view message)
 {
-    bool requested  = _edit_requested;
-    _edit_requested = false;
-    return requested;
-}
+    const Rect screen{0, 0, _caps.width, _caps.height};
+    _list.Clear();
+    mcui::render::Canvas canvas(_list, screen);
+    canvas.FillRect(1, screen, editor ? Panel : Black);
+    if (editor) {
+        draw_message(canvas, screen, message, White);
+    } else {
+        if (_has_image) {
+            const auto image  = _image.View();
+            const auto bounds = centered(screen, image.width, image.height);
+            canvas.BlitSurface(2, image, {bounds.x, bounds.y}, _image_version);
+        } else {
+            draw_message(canvas, screen, "Tap and hold to change image", Hint);
+        }
 
-void BadgeView::showEditDialog()
-{
-    _edit_dialog.reset();
-    _edit_dialog = std::make_unique<EditBadgeDialog>();
-    _edit_dialog->init(lv_screen_active());
-}
-
-void BadgeView::handleBadgeLongPressed(lv_event_t* e)
-{
-    auto* self = static_cast<BadgeView*>(lv_event_get_user_data(e));
-    if (self == nullptr) {
-        return;
+        if (_confirming) {
+            const auto dialog = dialog_bounds(screen);
+            const auto edit   = button_bounds(dialog, true);
+            const auto cancel = button_bounds(dialog, false);
+            canvas.RoundRect(3, dialog, 58, Panel, 3, Border);
+            canvas.Text(4, {int16_t(dialog.x + 52), int16_t(dialog.y + 43)}, "Enter badge edit?", LauncherTitleFont,
+                        White);
+            draw_button(canvas, 5, edit, Confirm, _press_progress[0]);
+            draw_button(canvas, 6, cancel, Cancel, _press_progress[1]);
+            draw_label(canvas, 7, edit, "Edit", pressed_color(ConfirmText, _press_progress[0]));
+            draw_label(canvas, 8, cancel, "Cancel", pressed_color(White, _press_progress[1]));
+        }
     }
-
-    self->showEditDialog();
+    _compositor.RenderFrame(_list);
 }
+
+}  // namespace view

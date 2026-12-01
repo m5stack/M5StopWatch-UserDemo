@@ -4,260 +4,407 @@
  * SPDX-License-Identifier: MIT
  */
 #include "view.h"
-#include <assets/assets.h>
-#include <mooncake_log.h>
+#include <LauncherTitleFont.h>
+#include <UiMontserrat24.h>
+#include <UiMontserrat28.h>
+#include <UiMontserrat36.h>
+#include <algorithm>
+#include <apps/common/dialog_panel.h>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <new>
 
-using namespace view;
-using namespace uitk::lvgl_cpp;
-
+namespace view {
 namespace {
 
-constexpr int _panel_width          = 466;
-constexpr int _panel_height         = 466;
-constexpr int _button_width         = 374;
-constexpr int _button_height        = 119;
-constexpr int _title_y              = 36;
-constexpr int _row_gap              = 21;
-constexpr int _title_gap            = 52;
-constexpr int _dialog_width         = 404;
-constexpr int _dialog_height        = 202;
-constexpr int _dialog_button_width  = 148;
-constexpr int _dialog_button_height = 63;
+using namespace mcui::core;
+using namespace mcui::kit;
+using namespace mcui::render;
 
-constexpr uint32_t _bg_color            = 0x000000;
-constexpr uint32_t _button_color        = 0x4C4C4C;
-constexpr uint32_t _label_color         = 0xFFFFFF;
-constexpr uint32_t _switch_off_color    = 0x3A3A3A;
-constexpr uint32_t _switch_on_color     = 0x53BD65;
-constexpr uint32_t _dialog_bg_color     = 0x2B2B2B;
-constexpr uint32_t _dialog_border_color = 0x6A6A6A;
-constexpr uint32_t _dialog_delete_color = 0xEA5858;
-constexpr uint32_t _dialog_cancel_color = 0x515151;
+constexpr int16_t RowWidth           = 374;
+constexpr int16_t RowHeight          = 119;
+constexpr int16_t RowGap             = 21;
+constexpr int16_t SwitchWidth        = 80;
+constexpr int16_t SwitchHeight       = 44;
+constexpr int16_t SwitchLeft         = RowWidth - SwitchWidth - 36;
+constexpr int16_t SwitchTop          = (RowHeight - SwitchHeight) / 2;
+constexpr size_t SwitchPixels        = SwitchWidth * SwitchHeight;
+constexpr int16_t TimeWidth          = 120;
+constexpr int16_t TimeHeight         = UiMontserrat36.line_height;
+constexpr size_t TimePixels          = TimeWidth * TimeHeight;
+constexpr int16_t DialogButtonWidth  = 148;
+constexpr int16_t DialogButtonHeight = 63;
+constexpr int16_t DialogButtonGap    = 36;
+constexpr auto Black                 = Color::FromHex(0x000000);
+constexpr auto White                 = Color::FromHex(0xffffff);
+constexpr auto Gray                  = Color::FromHex(0x4c4c4c);
+constexpr auto ScrollId              = HashId("alarms-scroll");
+constexpr auto AddId                 = HashId("alarms-add");
+constexpr auto DeleteId              = HashId("alarms-delete");
+constexpr auto CancelId              = HashId("alarms-cancel");
+constexpr ScrollConfig ListScroll{.deceleration = 6.0f, .min_velocity = 5.0f, .max_overscroll = 40.0f};
 
-std::string format_alarm_time(const model::AlarmClock::Time24& time)
+void centerText(Canvas& canvas, uint32_t id, const Rect& rect, const char* text, const BitmapFont& font, Color color)
 {
-    return fmt::format("{:02d}:{:02d}", time.hour, time.minute);
+    const auto size = font.MeasureText(text, std::strlen(text));
+    canvas.Text(id,
+                {int16_t(rect.x + (rect.width - size.width) / 2), int16_t(rect.y + (rect.height - size.height) / 2)},
+                text, font, color);
+}
+
+void paintSwitch(Canvas& canvas, WidgetId id, const Rect& rect, float t)
+{
+    constexpr auto off = Color::FromHex(0x3a3a3a);
+    constexpr auto on  = Color::FromHex(0x53bd65);
+    const auto lerp    = [t](uint8_t a, uint8_t b) { return uint8_t(std::lround(std::lerp(float(a), float(b), t))); };
+    canvas.RoundRect(SubDrawId(id, 0), rect, 22,
+                     Color::FromRgb(lerp(off.r, on.r), lerp(off.g, on.g), lerp(off.b, on.b)));
+    const auto x = int16_t(rect.x + 3 + std::lround((rect.width - rect.height) * t));
+    canvas.RoundRect(SubDrawId(id, 1), {x, int16_t(rect.y + 3), 38, 38}, 19, White);
 }
 
 }  // namespace
 
-void DeleteAlarmDialog::init(lv_obj_t* parent)
+void AlarmClockView::drawSwitch(Canvas& canvas, WidgetId id, const Rect& rect, const SwitchProps&,
+                                const ToggleableResult& state, const Theme&, void* data)
 {
-    _is_confirmed = false;
-    _is_cancelled = false;
-
-    _panel = std::make_unique<Container>(parent);
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_dialog_width, _dialog_height);
-    _panel->setBgColor(lv_color_hex(_dialog_bg_color));
-    _panel->setBgOpa(LV_OPA_COVER);
-    _panel->setBorderColor(lv_color_hex(_dialog_border_color));
-    _panel->setBorderWidth(3);
-    _panel->setRadius(58);
-    _panel->setPaddingAll(0);
-    _panel->moveForeground();
-
-    _label = std::make_unique<Label>(_panel->get());
-    _label->setText("Delete this alarm?");
-    _label->setTextFont(&MontserratSemiBold26);
-    _label->setTextColor(lv_color_hex(_label_color));
-    _label->align(LV_ALIGN_TOP_LEFT, 49, 40);
-
-    _confirm_button = std::make_unique<Button>(_panel->get());
-    _confirm_button->setSize(_dialog_button_width, _dialog_button_height);
-    _confirm_button->align(LV_ALIGN_CENTER, -92, 36);
-    _confirm_button->setRadius(LV_RADIUS_CIRCLE);
-    _confirm_button->setBorderWidth(0);
-    _confirm_button->setShadowWidth(0);
-    _confirm_button->setBgColor(lv_color_hex(_dialog_delete_color));
-    _confirm_button->label().setText("Delete");
-    _confirm_button->label().setTextFont(&lv_font_montserrat_24);
-    _confirm_button->label().setTextColor(lv_color_hex(_label_color));
-    _confirm_button->label().align(LV_ALIGN_CENTER, 0, 0);
-    _confirm_button->onClick().connect([this]() { _is_confirmed = true; });
-
-    _cancel_button = std::make_unique<Button>(_panel->get());
-    _cancel_button->setSize(_dialog_button_width, _dialog_button_height);
-    _cancel_button->align(LV_ALIGN_CENTER, 92, 36);
-    _cancel_button->setRadius(LV_RADIUS_CIRCLE);
-    _cancel_button->setBorderWidth(0);
-    _cancel_button->setShadowWidth(0);
-    _cancel_button->setBgColor(lv_color_hex(_dialog_cancel_color));
-    _cancel_button->label().setText("Cancel");
-    _cancel_button->label().setTextFont(&lv_font_montserrat_24);
-    _cancel_button->label().setTextColor(lv_color_hex(_label_color));
-    _cancel_button->label().align(LV_ALIGN_CENTER, 0, 0);
-    _cancel_button->onClick().connect([this]() { _is_cancelled = true; });
-}
-
-AlarmListView::AlarmListView(model::AlarmClock& alarmClock) : _alarm_clock(alarmClock)
-{
-}
-
-void AlarmListView::init(lv_obj_t* parent)
-{
-    _panel = std::make_unique<Container>(parent);
-    _panel->setSize(_panel_width, _panel_height);
-    _panel->setBgColor(lv_color_hex(_bg_color));
-    _panel->setPadding(0, 72, 0, 0);
-    _panel->setBorderWidth(0);
-    _panel->setRadius(0);
-    _panel->setScrollDir(LV_DIR_VER);
-    _panel->setScrollbarMode(LV_SCROLLBAR_MODE_ACTIVE);
-
-    rebuild();
-}
-
-void AlarmListView::update()
-{
-    if (!_delete_dialog) {
-        return;
+    const auto& view   = *static_cast<AlarmClockView*>(data);
+    const auto* scroll = view._state.Find(ScrollId);
+    const auto t       = state.visual_position;
+    if (view._row_details && (t == 0 || t == 1) && (!view._touch_down || (scroll && scroll->scroll.dragging))) {
+        const auto* pixels = view._row_details.get() + (t == 1 ? SwitchPixels : 0);
+        canvas.BlitSurface(id,
+                           SurfaceView::FromRgb565(pixels, SwitchWidth, SwitchHeight, SwitchWidth, view._caps.format),
+                           {rect.x, rect.y});
+    } else {
+        paintSwitch(canvas, id, rect, t);
     }
+}
 
-    if (_delete_dialog->isConfirmed()) {
-        if (_pending_delete_alarm_id >= 0) {
-            _alarm_clock.removeAlarm(_pending_delete_alarm_id);
+AlarmClockView::AlarmClockView(model::AlarmClock& alarmClock)
+    : _alarm_clock(alarmClock),
+      _caps(GetHAL().getMooncakeDisplay().Caps()),
+      _screen{0, 0, _caps.width, _caps.height},
+      _gesture({_caps.width, _caps.height}, {.drag_threshold_px = 10, .long_press_ms = 400}),
+      _state(_slots.data(), _slots.size()),
+      _hits{HitRegistry(_hit_storage[0].data(), HitCount), HitRegistry(_hit_storage[1].data(), HitCount)},
+      _strip(size_t(_caps.width) * StripRows),
+      _list(_commands.data(), _commands.size()),
+      _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
+                  {.mode              = RenderMode::kPartialStrip,
+                   .primary_surface   = {_strip.data(), _caps.width, StripRows, _caps.width, _caps.format},
+                   .prev_cmd_storage  = _previous.data(),
+                   .prev_cmd_capacity = _previous.size(),
+                   .dirty_config      = {.full_frame_threshold_percent = 95}})
+{
+    _cached_times.fill(UINT16_MAX);
+    _capsule.reset(new (std::nothrow) uint16_t[RowWidth * RowHeight]);
+    if (_capsule) {
+        DrawCmd cmd;
+        DisplayList list(&cmd, 1);
+        const Rect bounds{0, 0, RowWidth, RowHeight};
+        Canvas canvas(list, bounds);
+        canvas.RoundRect(1, bounds, RowHeight / 2, Gray);
+        if (RenderToSurface(_rasterizer, {_capsule.get(), RowWidth, RowHeight, RowWidth, _caps.format}, list, Black) !=
+            RenderStatus::kOk) {
+            _capsule.reset();
         }
-        _delete_dialog.reset();
-        _pending_delete_alarm_id = -1;
-        rebuild();
-        return;
     }
-
-    if (_delete_dialog->isCancelled()) {
-        _delete_dialog.reset();
-        _pending_delete_alarm_id = -1;
+    _row_details.reset(new (std::nothrow) uint16_t[2 * SwitchPixels + _cached_times.size() * TimePixels]);
+    if (_row_details) {
+        std::array<DrawCmd, 2> commands;
+        DisplayList list(commands.data(), commands.size());
+        const Rect bounds{0, 0, SwitchWidth, SwitchHeight};
+        for (int state = 0; state < 2; ++state) {
+            list.Clear();
+            Canvas canvas(list, bounds);
+            paintSwitch(canvas, 1, bounds, float(state));
+            const Surface surface{_row_details.get() + state * SwitchPixels, SwitchWidth, SwitchHeight, SwitchWidth,
+                                  _caps.format};
+            if (RenderToSurface(_rasterizer, surface, list, Gray) != RenderStatus::kOk) {
+                _row_details.reset();
+                break;
+            }
+        }
     }
 }
 
-bool AlarmListView::consumeAddRequested()
+void AlarmClockView::resetPointer()
 {
-    bool requested = _add_requested;
-    _add_requested = false;
-    return requested;
+    _gesture.Reset();
+    _scroll_indicator.reset();
+    _touch_down       = false;
+    _wait_for_release = true;
+    for (auto& slot : _slots) {
+        slot.pressed      = false;
+        slot.press_source = PressSource::kNone;
+        if (slot.scroll.dragging || slot.scroll.active) slot.scroll.EndDrag(0);
+    }
+    _needs_frame = true;
 }
 
-void AlarmListView::rebuild()
+void AlarmClockView::update()
 {
-    _rows.clear();
-    _add_button.reset();
-    _title_label.reset();
-    _delete_dialog.reset();
-    _pending_delete_alarm_id = -1;
+    auto& hal      = GetHAL();
+    const auto now = hal.millis();
+    if (hal.refreshMooncakeFrameIfNeeded(_compositor)) {
+        if (_adding) cancelRollerMotion();
+        resetPointer();
+    }
 
-    int cursor_y = _title_y;
-    createTitle(cursor_y);
-    cursor_y += _title_gap;
+    const auto touch = hal.getTouchPoint();
+    if (touch.num == 0) _wait_for_release = false;
+    const bool down      = touch.num > 0 && !_wait_for_release;
+    const Point position = down ? Point{int16_t(touch.x), int16_t(touch.y)} : _position;
+    const bool changed   = down != _touch_down || (down && (position.x != _position.x || position.y != _position.y));
+    const auto dt        = now - _last_frame;
+    const bool animating = _state.HasActiveAnimations() || _scroll_indicator.needsFrame(now) ||
+                           (_adding && std::any_of(_rollers.begin(), _rollers.end(), [](const auto& roller) {
+                                return roller.IsActive() && !roller.dragging;
+                            }));
+    if (!changed && !_needs_frame && ((!animating && !down) || dt < 16)) return;
 
-    _alarm_clock.forEachAlarm([&](int alarmId, model::AlarmClock::Alarm& alarm) {
-        createAlarmRow(cursor_y, alarmId, alarm);
-        cursor_y += _button_height + _row_gap;
+    const InputEvent input{
+        down ? (_touch_down ? InputEventType::kPointerMove : InputEventType::kPointerDown) : InputEventType::kPointerUp,
+        now, position};
+    GestureEvent gestures[2]{};
+    auto count = changed ? _gesture.ProcessPointer(input, gestures, std::size(gestures)) : 0;
+    if (count == 0 && down && !_adding && _delete_id < 0) {
+        count = _gesture.Tick(now, gestures, std::size(gestures));
+    }
+
+    _touch_down  = down;
+    _position    = position;
+    _last_frame  = now;
+    _needs_frame = false;
+    const auto* gesture =
+        count ? &gestures[gestures[0].type == GestureType::kLongPressProgress ? count - 1 : 0] : nullptr;
+    render(changed ? &input : nullptr, gesture, std::min(dt, uint32_t{40}));
+}
+
+void AlarmClockView::render(const InputEvent* input, const GestureEvent* gesture, uint32_t dt)
+{
+    _list.Clear();
+    Canvas canvas(_list, _screen);
+    const Theme theme{.bg = Black, .gap = 0, .animate_widgets = true};
+    const StyleHooks styles{
+        .draw_button = drawButton, .draw_switch = drawSwitch, .user_data = this, .draw_roller = drawRoller};
+    _state.BeginFrame(++_frame);
+    const bool was_animating = _state.HasActiveAnimations();
+    _state.StepAll(dt, theme.motion_spring, ListScroll);
+    auto& next = _hits[1 - _active_hits];
+    next.Clear();
+    const bool deleting = _delete_id >= 0;
+    const Rect layout   = _adding ? Rect{0, 0, _screen.width, 480} : _screen;
+    PageBuilder page({.canvas      = &canvas,
+                      .viewport    = layout,
+                      .state_store = &_state,
+                      .prev_hits   = &_hits[_active_hits],
+                      .next_hits   = &next,
+                      .input       = deleting ? nullptr : input,
+                      .gesture     = deleting ? nullptr : gesture,
+                      .dt_ms       = dt,
+                      .theme       = &theme,
+                      .styles      = &styles});
+    page.ClearBackground();
+    if (_adding) {
+        drawAdd(page, canvas);
+    } else {
+        drawList(page);
+        if (!_adding && _delete_id < 0) {
+            const auto* slot = _state.Find(ScrollId);
+            _scroll_indicator.draw(_list, _screen, ScrollId, slot ? &slot->scroll : nullptr, _last_frame);
+        }
+        if (_delete_id >= 0) {
+            const int16_t x = (_screen.width - 2 * DialogButtonWidth - DialogButtonGap) / 2;
+            const int16_t y = _screen.height / 2 + 5;
+            PageBuilder dialog({.canvas      = &canvas,
+                                .viewport    = {x, y, 2 * DialogButtonWidth + DialogButtonGap, DialogButtonHeight},
+                                .state_store = &_state,
+                                .prev_hits   = &_hits[_active_hits],
+                                .next_hits   = &next,
+                                .input       = deleting ? input : nullptr,
+                                .dt_ms       = dt,
+                                .z_layer     = 1,
+                                .theme       = &theme,
+                                .styles      = &styles});
+            drawDelete(dialog, canvas);
+        }
+    }
+    _active_hits = 1 - _active_hits;
+    if (was_animating && !_state.HasActiveAnimations()) _needs_frame = true;
+    _compositor.RenderFrame(_list);
+}
+
+void AlarmClockView::drawCapsule(Canvas& canvas, uint32_t id, const Rect& bounds, bool pressed)
+{
+    if (_capsule && !pressed) {
+        canvas.BlitSurface(id, SurfaceView::FromRgb565(_capsule.get(), RowWidth, RowHeight, RowWidth, _caps.format),
+                           {bounds.x, bounds.y});
+    } else {
+        canvas.RoundRect(id, bounds, RowHeight / 2, pressed ? Color::FromHex(0x404040) : Gray);
+    }
+}
+
+void AlarmClockView::drawTime(Canvas& canvas, uint32_t id, const Rect& bounds, int alarm_id,
+                              model::AlarmClock::Time24 time, bool pressed)
+{
+    const Point position{int16_t(bounds.x + 49), int16_t(bounds.y + (RowHeight - TimeHeight) / 2)};
+    const auto key = uint16_t(time.hour * 60 + time.minute);
+    char label[8];
+    const auto format = [&] {
+        std::snprintf(label, sizeof(label), "%02u:%02u", unsigned(time.hour), unsigned(time.minute));
+    };
+    if (_row_details && !pressed && alarm_id >= 0 && size_t(alarm_id) < _cached_times.size()) {
+        auto* pixels = _row_details.get() + 2 * SwitchPixels + alarm_id * TimePixels;
+        auto& cached = _cached_times[alarm_id];
+        if (cached != key) {
+            format();
+            DrawCmd cmd;
+            DisplayList list(&cmd, 1);
+            Canvas glyphs(list, {0, 0, TimeWidth, TimeHeight});
+            glyphs.Text(1, {0, 0}, label, UiMontserrat36, White);
+            if (RenderToSurface(_rasterizer, {pixels, TimeWidth, TimeHeight, TimeWidth, _caps.format}, list, Gray) ==
+                RenderStatus::kOk) {
+                cached = key;
+            }
+        }
+        if (cached == key) {
+            canvas.BlitSurface(id, SurfaceView::FromRgb565(pixels, TimeWidth, TimeHeight, TimeWidth, _caps.format),
+                               position, key);
+            return;
+        }
+    }
+    format();
+    canvas.Text(id, position, label, UiMontserrat36, White);
+}
+
+void AlarmClockView::drawButton(Canvas& canvas, WidgetId id, const Rect& rect, const ButtonProps& props,
+                                const ClickableResult& state, const Theme&, void* data)
+{
+    auto& view      = *static_cast<AlarmClockView*>(data);
+    const bool ok   = props.variant == ButtonVariant::kPrimary;
+    const bool list = props.id == AddId;
+    const auto fill = ok                     ? Color::FromHex(0x4ad78c)
+                      : props.id == DeleteId ? Color::FromHex(0xea5858)
+                                             : Color::FromHex(0x515151);
+    if (list) {
+        view.drawCapsule(canvas, SubDrawId(id, 0), rect, state.pressed);
+    } else {
+        auto color = fill;
+        if (state.pressed) {
+            color = Color::FromRgb(fill.r * 7 / 8, fill.g * 7 / 8, fill.b * 7 / 8);
+        }
+        canvas.RoundRect(SubDrawId(id, 0), rect, rect.height / 2, color);
+    }
+    centerText(canvas, SubDrawId(id, 1), rect, props.label, ok || list ? UiMontserrat28 : UiMontserrat24,
+               ok ? Color::FromHex(0x0f5831) : White);
+}
+
+void AlarmClockView::drawList(PageBuilder& page)
+{
+    const int16_t left = (_screen.width - RowWidth) / 2;
+    bool add           = false;
+    int long_pressed   = -1;
+    page.ScrollView({.id = ScrollId, .gap = 0, .show_scrollbar = false, .scroll_config = ListScroll}, [&] {
+        page.Spacer(36);
+        page.CustomCanvas({.id = 1, .height = 27}, [](Canvas& canvas, const Rect& rect, WidgetId id) {
+            centerText(canvas, id, rect, "Alarms", LauncherTitleFont, White);
+        });
+        page.Spacer(25);
+        _alarm_clock.forEachAlarm([&](int alarm_id, model::AlarmClock::Alarm& alarm) {
+            const WidgetId row_id    = CombineId(0xA0, uint32_t(alarm_id));
+            const WidgetId switch_id = CombineId(0xA1, uint32_t(alarm_id));
+            page.HStack({.gap = 0, .height = RowHeight}, [&] {
+                page.Spacer(left);
+                page.ZStack({.gap = 0, .width = RowWidth, .height = RowHeight}, [&] {
+                    page.CustomInteractive(
+                        {.id = row_id, .focusable = false, .width = RowWidth, .height = RowHeight},
+                        [&](Canvas* canvas, const CustomInteraction& item) {
+                            const auto state = UpdateClickable({row_id, item.hit_rect}, item.slot, item.input,
+                                                               item.gesture, item.dt_ms, false);
+                            if (!canvas) return;
+                            drawCapsule(*canvas, SubDrawId(row_id, 0), item.rect, state.pressed);
+                            drawTime(*canvas, SubDrawId(row_id, 1), item.rect, alarm_id, alarm.time(), state.pressed);
+                            const Rect switch_rect{int16_t(item.rect.x + SwitchLeft), int16_t(item.rect.y + SwitchTop),
+                                                   SwitchWidth, SwitchHeight};
+                            const auto* event = item.gesture;
+                            if (event && event->type == GestureType::kLongPress &&
+                                item.hit_rect.Contains({event->start_pos.x, event->start_pos.y, 1, 1}) &&
+                                !switch_rect.Contains({event->start_pos.x, event->start_pos.y, 1, 1})) {
+                                long_pressed = alarm_id;
+                            }
+                        });
+                    page.HStack({.gap = 0, .width = RowWidth, .height = RowHeight}, [&] {
+                        page.Spacer(SwitchLeft);
+                        page.VStack({.gap = 0, .width = SwitchWidth, .height = RowHeight}, [&] {
+                            page.Spacer(SwitchTop);
+                            bool enabled     = alarm.enabled();
+                            const auto state = page.Switch({.id     = switch_id,
+                                                            .value  = Binding<bool>::FromPointer(&enabled),
+                                                            .width  = SwitchWidth,
+                                                            .height = SwitchHeight});
+                            if (state.changed) _alarm_clock.setAlarmEnabled(alarm_id, enabled);
+                        });
+                    });
+                });
+            });
+            page.Spacer(RowGap);
+        });
+        page.HStack({.gap = 0, .height = RowHeight}, [&] {
+            page.Spacer(left);
+            add = page.Button({.id = AddId, .label = "Add", .width = RowWidth, .height = RowHeight}).clicked;
+        });
+        page.Spacer(72);
     });
-
-    createAddButton(cursor_y);
-}
-
-void AlarmListView::createTitle(int y)
-{
-    _title_label = std::make_unique<Label>(_panel->get());
-    _title_label->setText("Alarms");
-    _title_label->setTextFont(&MontserratSemiBold26);
-    _title_label->setTextColor(lv_color_hex(_label_color));
-    _title_label->align(LV_ALIGN_TOP_MID, 0, y);
-}
-
-void AlarmListView::createAlarmRow(int y, int alarmId, const model::AlarmClock::Alarm& alarm)
-{
-    auto row     = std::make_unique<AlarmRow>();
-    row->alarmId = alarmId;
-
-    row->button = std::make_unique<Button>(_panel->get());
-    row->button->setSize(_button_width, _button_height);
-    row->button->align(LV_ALIGN_TOP_MID, 0, y);
-    row->button->setBgColor(lv_color_hex(_button_color));
-    row->button->setBorderWidth(0);
-    row->button->setShadowWidth(0);
-    row->button->setRadius(60);
-    row->button->setPaddingAll(0);
-    row->button->addEventCb(handleAlarmButtonLongPressed, LV_EVENT_LONG_PRESSED, this);
-
-    row->timeLabel = std::make_unique<Label>(row->button->get());
-    row->timeLabel->setText(format_alarm_time(alarm.time()));
-    row->timeLabel->setTextFont(&lv_font_montserrat_36);
-    row->timeLabel->setTextColor(lv_color_hex(_label_color));
-    row->timeLabel->align(LV_ALIGN_LEFT_MID, 49, 0);
-
-    row->enabledSwitch = std::make_unique<Switch>(row->button->get());
-    row->enabledSwitch->setSize(80, 44);
-    row->enabledSwitch->align(LV_ALIGN_RIGHT_MID, -36, 0);
-    row->enabledSwitch->setValue(alarm.enabled());
-    row->enabledSwitch->setBgColor(lv_color_hex(_switch_off_color), LV_PART_MAIN);
-    row->enabledSwitch->setBgOpa(LV_OPA_COVER, LV_PART_MAIN);
-    row->enabledSwitch->setBorderWidth(0, LV_PART_MAIN);
-    row->enabledSwitch->setRadius(LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(row->enabledSwitch->get(), lv_color_hex(0xFFFFFF), LV_PART_KNOB);
-    lv_obj_set_style_bg_opa(row->enabledSwitch->get(), LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_set_style_border_width(row->enabledSwitch->get(), 0, LV_PART_KNOB);
-    lv_obj_set_style_radius(row->enabledSwitch->get(), LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    row->enabledSwitch->setBgColor(lv_color_hex(_switch_on_color), LV_PART_INDICATOR | LV_STATE_CHECKED);
-    row->enabledSwitch->setBgOpa(LV_OPA_COVER, LV_PART_INDICATOR | LV_STATE_CHECKED);
-    row->enabledSwitch->setBorderWidth(0, LV_PART_INDICATOR | LV_STATE_CHECKED);
-    row->enabledSwitch->onValueChanged().connect(
-        [this, alarmId](bool enabled) { _alarm_clock.setAlarmEnabled(alarmId, enabled); });
-
-    _rows.push_back(std::move(row));
-}
-
-void AlarmListView::createAddButton(int y)
-{
-    _add_button = std::make_unique<Button>(_panel->get());
-    _add_button->setSize(_button_width, _button_height);
-    _add_button->align(LV_ALIGN_TOP_MID, 0, y);
-    _add_button->setBgColor(lv_color_hex(_button_color));
-    _add_button->setBorderWidth(0);
-    _add_button->setShadowWidth(0);
-    _add_button->setRadius(60);
-    _add_button->label().setText("Add");
-    _add_button->label().setTextFont(&lv_font_montserrat_28);
-    _add_button->label().setTextColor(lv_color_hex(_label_color));
-    _add_button->label().align(LV_ALIGN_CENTER, 0, 0);
-    _add_button->label().setWidth(294);
-    _add_button->label().setTextAlign(LV_TEXT_ALIGN_CENTER);
-    _add_button->onClick().connect([this]() { _add_requested = true; });
-}
-
-void AlarmListView::showDeleteDialog(int alarmId)
-{
-    _delete_dialog.reset();
-
-    _pending_delete_alarm_id = alarmId;
-
-    _delete_dialog = std::make_unique<DeleteAlarmDialog>();
-    _delete_dialog->init(lv_screen_active());
-}
-
-AlarmListView::AlarmRow* AlarmListView::findRow(lv_obj_t* target)
-{
-    for (auto& row : _rows) {
-        if (row->button && row->button->get() == target) {
-            return row.get();
-        }
+    if (long_pressed >= 0 && _delete_id < 0) {
+        _delete_id = long_pressed;
+        resetPointer();
+    } else if (add) {
+        openAdd();
     }
-    return nullptr;
 }
 
-void AlarmListView::handleAlarmButtonLongPressed(lv_event_t* e)
+void AlarmClockView::drawDelete(PageBuilder& page, Canvas& canvas)
 {
-    auto* self = static_cast<AlarmListView*>(lv_event_get_user_data(e));
-    if (self == nullptr) {
-        return;
+    canvas.SetLayer(1);
+    const auto panel = drawDialogPanel(canvas, 2, _screen);
+    canvas.Text(3, {int16_t(panel.x + 52), int16_t(panel.y + 43)}, "Delete this alarm?", LauncherTitleFont, White);
+    bool confirm = false;
+    bool cancel  = false;
+    page.HStack({.gap = DialogButtonGap, .height = DialogButtonHeight}, [&] {
+        confirm =
+            page.Button({.id = DeleteId, .label = "Delete", .width = DialogButtonWidth, .height = DialogButtonHeight})
+                .clicked;
+        cancel =
+            page.Button({.id = CancelId, .label = "Cancel", .width = DialogButtonWidth, .height = DialogButtonHeight})
+                .clicked;
+    });
+    if (confirm || cancel) {
+        if (confirm) _alarm_clock.removeAlarm(_delete_id);
+        _delete_id = -1;
+        resetPointer();
+        const auto scroll = _state.Find(ScrollId)->scroll;
+        _state.Clear();
+        _state.GetOrCreate(ScrollId)->scroll = scroll;
     }
-
-    auto* row = self->findRow(lv_event_get_target_obj(e));
-    if (row == nullptr) {
-        return;
-    }
-
-    self->showDeleteDialog(row->alarmId);
 }
+
+void AlarmClockView::openAdd()
+{
+    _adding     = true;
+    _add_values = {7, 0};
+    _rollers    = {};
+    resetPointer();
+    _state.Clear();
+}
+
+void AlarmClockView::closeAdd()
+{
+    _adding = false;
+    resetPointer();
+    _state.Clear();
+}
+
+}  // namespace view

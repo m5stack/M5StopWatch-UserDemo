@@ -1,0 +1,10 @@
+diff --git a/src/fmt/base.h b/src/fmt/base.h
+--- a/src/fmt/base.h
++++ b/src/fmt/base.h
+@@ -2883,5 +2883,5 @@
+       using checker =
+           detail::format_string_checker<Char, remove_cvref_t<Args>...>;
+-      detail::parse_format_string<true>(str_, checker(s));
++      detail::parse_format_string<true>(str_, checker(str_));
+     }
+ #else

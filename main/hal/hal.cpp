@@ -38,13 +38,14 @@ void Hal::init()
     delay(50);
     display_init();
     touchpad_init();
-    lvgl_init();
+    showBootLogo();
     audio_init();
     imu_init();
     rtc_init();
     button_init();
     fs_init();
     wifi_init();
+    input_sampler_init();
 }
 
 /* -------------------------------------------------------------------------- */

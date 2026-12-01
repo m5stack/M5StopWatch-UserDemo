@@ -17,6 +17,8 @@ Cst820::~Cst820()
 
 bool Cst820::begin(i2c_master_bus_handle_t bus_handle, uint8_t addr)
 {
+    if (i2c_master_probe(bus_handle, addr, 12) != ESP_OK) return false;
+
     _addr = addr;
 
     i2c_device_config_t dev_cfg = {
@@ -99,7 +101,8 @@ void Cst820::sleep()
 
 bool Cst820::read_register(uint8_t reg, uint8_t* data, size_t len)
 {
-    return i2c_master_transmit_receive(_i2c_dev, &reg, 1, data, len, -1) == ESP_OK;
+    constexpr int timeout_ms = 12;
+    return i2c_master_transmit_receive(_i2c_dev, &reg, 1, data, len, timeout_ms) == ESP_OK;
 }
 
 bool Cst820::write_register(uint8_t reg, uint8_t data)

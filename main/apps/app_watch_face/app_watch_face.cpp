@@ -4,17 +4,17 @@
  * SPDX-License-Identifier: MIT
  */
 #include "app_watch_face.h"
+#include <icon_watch_face.h>
 #include <hal/hal.h>
 #include <mooncake.h>
 #include <mooncake_log.h>
-#include <assets/assets.h>
 
 using namespace mooncake;
 
 AppWatchFace::AppWatchFace()
 {
     setAppInfo().name = "WatchFace";
-    setAppInfo().icon = (void*)&icon_watch_face;
+    setAppInfo().icon = const_cast<mcui::render::SurfaceView*>(&stopwatch_assets::icon_watch_face);
 }
 
 // Called when the App is installed
@@ -29,10 +29,7 @@ void AppWatchFace::onOpen()
 
     _key_manager = std::make_unique<input::KeyManager>();
 
-    LvglLockGuard lock;
-
     _watch_face_manager = std::make_unique<view::WatchFaceManager>();
-    _watch_face_manager->init();
 }
 
 // Called repeatedly while the App is running
@@ -58,8 +55,6 @@ void AppWatchFace::onRunning()
         }
     }
 
-    LvglLockGuard lock;
-
     _watch_face_manager->update();
 }
 
@@ -70,8 +65,6 @@ void AppWatchFace::onClose()
     mclog::tagInfo(getAppInfo().name, "on close");
 
     _key_manager.reset();
-
-    LvglLockGuard lock;
 
     _watch_face_manager.reset();
 }

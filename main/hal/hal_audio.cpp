@@ -450,7 +450,7 @@ void Hal::audio_init()
 void Hal::setSpeakerVolume(int volume, bool saveToSettings)
 {
     _spk_volume = volume;
-    _spk_volume = uitk::clamp(_spk_volume, 0, 100);
+    _spk_volume = std::clamp(_spk_volume, 0, 100);
 
     mclog::tagInfo(_tag, "set speaker volume to {}", _spk_volume);
     _audio_codec.setVolume(_spk_volume);
@@ -469,7 +469,7 @@ int Hal::getSpeakerVolume(bool loadFromSettings)
     if (loadFromSettings) {
         Settings settings(std::string(Hal::SettingsNs), false);
         _spk_volume = settings.GetInt("spk_vol", 80);
-        _spk_volume = uitk::clamp(_spk_volume, 0, 100);
+        _spk_volume = std::clamp(_spk_volume, 0, 100);
         mclog::tagInfo(_tag, "volume loaded from settings: {}", _spk_volume);
     }
 

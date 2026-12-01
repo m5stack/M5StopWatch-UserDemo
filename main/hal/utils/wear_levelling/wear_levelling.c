@@ -12,14 +12,8 @@
 
 #include "wear_levelling.h"
 
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
-#include "esp_vfs.h"
+#include "esp_log.h"
 #include "esp_vfs_fat.h"
-#include "esp_system.h"
-
-#define EXAMPLE_MAX_CHAR_SIZE 128
 
 static const char *TAG = "wear_levelling";
 
@@ -28,42 +22,6 @@ static wl_handle_t s_wl_handle = WL_INVALID_HANDLE;
 
 // Mount path for the partition
 static const char *base_path = "/spiflash";
-
-static esp_err_t s_example_write_file(char *path, char *data)
-{
-    ESP_LOGI(TAG, "Opening file");
-    FILE *f = fopen(path, "wb");
-    if (f == NULL) {
-        ESP_LOGE(TAG, "Failed to open file for writing");
-        return ESP_FAIL;
-    }
-    fprintf(f, data);
-    fclose(f);
-    ESP_LOGI(TAG, "File written");
-
-    return ESP_OK;
-}
-
-static esp_err_t s_example_read_file(char *path)
-{
-    ESP_LOGI(TAG, "Reading file");
-    FILE *f = fopen(path, "rb");
-    if (f == NULL) {
-        ESP_LOGE(TAG, "Failed to open file for reading");
-        return ESP_FAIL;
-    }
-    char line[EXAMPLE_MAX_CHAR_SIZE];
-    fgets(line, sizeof(line), f);
-    fclose(f);
-    // strip newline
-    char *pos = strchr(line, '\n');
-    if (pos) {
-        *pos = '\0';
-    }
-    ESP_LOGI(TAG, "Read from file: '%s'", line);
-
-    return ESP_OK;
-}
 
 void wear_levelling_init(void)
 {
@@ -82,57 +40,5 @@ void wear_levelling_init(void)
         return;
     }
 
-    // // Create file and write
-    // char data[EXAMPLE_MAX_CHAR_SIZE];
-    // snprintf(data, EXAMPLE_MAX_CHAR_SIZE, "%s %s\n", "hello world, from ESP-IDF", esp_get_idf_version());
-    // err = s_example_write_file("/spiflash/hello.txt", data);
-    // if (err != ESP_OK) {
-    //     return;
-    // }
-
-    // // Open file for reading
-    // err = s_example_read_file("/spiflash/hello.txt");
-    // if (err != ESP_OK) {
-    //     return;
-    // }
-
-    // // Format FATFS
-    // err = esp_vfs_fat_spiflash_format_rw_wl(base_path, "storage");
-    // if (err != ESP_OK) {
-    //     ESP_LOGE(TAG, "Failed to format FATFS (%s)", esp_err_to_name(err));
-    //     return;
-    // }
-
-    // struct stat st;
-    // if (stat("/spiflash/hello.txt", &st) == 0) {
-    //     ESP_LOGI(TAG, "file still exists");
-    //     return;
-    // } else {
-    //     ESP_LOGI(TAG, "file does not exist, format done");
-    // }
-
-    // // Create file and write
-    // memset(data, 0, EXAMPLE_MAX_CHAR_SIZE);
-    // snprintf(data, EXAMPLE_MAX_CHAR_SIZE, "%s %s\n", "nihao shijie, from ESP-IDF", esp_get_idf_version());
-    // err = s_example_write_file("/spiflash/nihao.txt", data);
-    // if (err != ESP_OK) {
-    //     return;
-    // }
-
-    // // Open file for reading
-    // err = s_example_read_file("/spiflash/nihao.txt");
-    // if (err != ESP_OK) {
-    //     return;
-    // }
-
-    // // Unmount FATFS
-    // ESP_LOGI(TAG, "Unmounting FAT filesystem");
-    // ESP_ERROR_CHECK(esp_vfs_fat_spiflash_unmount_rw_wl(base_path, s_wl_handle));
-
     ESP_LOGI(TAG, "Done");
-}
-
-const char *wear_levelling_get_base_path(void)
-{
-    return base_path;
 }

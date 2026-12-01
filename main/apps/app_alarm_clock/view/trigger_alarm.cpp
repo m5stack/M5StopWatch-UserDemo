@@ -3,71 +3,120 @@
  *
  * SPDX-License-Identifier: MIT
  */
-#include "view.h"
-#include <assets/assets.h>
-#include <mooncake_log.h>
+#include "trigger_alarm.h"
+#include <UiCommissioner108.h>
+#include <alarm_icon.h>
+#include <algorithm>
 #include <cstdio>
-
-using namespace view;
-using namespace uitk::lvgl_cpp;
+#include <hal/hal.h>
+#include <UiMontserrat28.h>
+#include <mooncake_ui/render/canvas.h>
 
 namespace {
 
-constexpr int _panel_width  = 466;
-constexpr int _panel_height = 466;
-constexpr int _ok_width     = 333;
-constexpr int _ok_height    = 103;
+using namespace mcui::render;
 
-constexpr uint32_t _bg_color      = 0x000000;
-constexpr uint32_t _time_color    = 0xFFFFFF;
-constexpr uint32_t _ok_color      = 0x4AD78C;
-constexpr uint32_t _ok_text_color = 0x0F5831;
+constexpr int16_t ButtonWidth   = 333;
+constexpr int16_t ButtonHeight  = 103;
+constexpr int PressTransitionMs = 80;
+constexpr auto Green            = Color::FromHex(0x4ad78c);
+constexpr auto DarkGreen        = Color::FromHex(0x0f5831);
+// Match the original RGB rounding on the firmware and SDL targets.
+#ifdef ESP_PLATFORM
+constexpr int MixRounding = 128;
+#else
+constexpr int MixRounding = 0;
+#endif
 
-std::string format_alarm_time(const model::AlarmClock::Time24& time)
+Color pressed_color(Color color, int press_ms)
 {
-    return fmt::format("{:02d}:{:02d}", time.hour, time.minute);
+    const int alpha  = press_ms * 35 / PressTransitionMs;
+    const auto shade = [alpha](uint8_t channel) { return uint8_t((channel * (255 - alpha) + MixRounding) / 255); };
+    return Color::FromRgb(shade(color.r), shade(color.g), shade(color.b));
+}
+
+void draw_centered_text(mcui::render::Canvas& canvas, uint32_t id, Point center, const char* text,
+                        const BitmapFont& font, Color color)
+{
+    const auto size = font.MeasureText(text, 24);
+    canvas.Text(id, {int16_t(center.x - size.width / 2), int16_t(center.y - size.height / 2)}, text, font, color);
 }
 
 }  // namespace
 
-void AlarmTriggerView::init(const model::AlarmClock::Time24& time)
+namespace view {
+
+AlarmTriggerView::AlarmTriggerView(const model::AlarmClock::Time24& time)
+    : _caps(GetHAL().getMooncakeDisplay().Caps()),
+      _button_bounds{int16_t(_caps.width / 2 - ButtonWidth / 2), int16_t(_caps.height / 2 + 101 - ButtonHeight / 2),
+                     ButtonWidth, ButtonHeight},
+      _last_update(GetHAL().millis()),
+      _waiting_for_release(GetHAL().getTouchPoint().num > 0),
+      _strip(_caps.width * StripRows),
+      _list(_commands.data(), _commands.size()),
+      _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
+                  {.mode              = RenderMode::kPartialStrip,
+                   .primary_surface   = {_strip.data(), _caps.width, StripRows, _caps.width, _caps.format},
+                   .prev_cmd_storage  = _previous.data(),
+                   .prev_cmd_capacity = _previous.size()})
 {
-    _is_confirmed = false;
-
-    _panel = std::make_unique<Container>(lv_screen_active());
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_panel_width, _panel_height);
-    _panel->setRadius(0);
-    _panel->setBorderWidth(0);
-    _panel->setPaddingAll(0);
-    _panel->setBgColor(lv_color_hex(_bg_color));
-    _panel->setBgOpa(LV_OPA_COVER);
-    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-    _panel->moveForeground();
-
-    _icon = std::make_unique<Image>(_panel->get());
-    _icon->setSrc(&alarm_icon);
-    _icon->align(LV_ALIGN_TOP_LEFT, 172, 90);
-    _icon->moveForeground();
-
-    _time_label = std::make_unique<Label>(_panel->get());
-    _time_label->setText(format_alarm_time(time));
-    _time_label->setTextFont(&CommissionerMedium108);
-    _time_label->setTextColor(lv_color_hex(_time_color));
-    _time_label->align(LV_ALIGN_CENTER, 0, -48);
-    _time_label->moveForeground();
-
-    _ok_button = std::make_unique<Button>(_panel->get());
-    _ok_button->setSize(_ok_width, _ok_height);
-    _ok_button->setBgColor(lv_color_hex(_ok_color));
-    _ok_button->setBorderWidth(0);
-    _ok_button->setShadowWidth(0);
-    _ok_button->setRadius(LV_RADIUS_CIRCLE);
-    _ok_button->align(LV_ALIGN_CENTER, 0, 101);
-    _ok_button->label().setText("OK");
-    _ok_button->label().setTextFont(&lv_font_montserrat_28);
-    _ok_button->label().setTextColor(lv_color_hex(_ok_text_color));
-    _ok_button->label().align(LV_ALIGN_CENTER, 0, 0);
-    _ok_button->onClick().connect([this]() { _is_confirmed = true; });
-    _ok_button->moveForeground();
+    std::snprintf(_time.data(), _time.size(), "%02u:%02u", unsigned(time.hour), unsigned(time.minute));
+    render();
 }
+
+bool AlarmTriggerView::update()
+{
+    using namespace mcui::core;
+
+    auto& hal        = GetHAL();
+    const auto touch = hal.getTouchPoint();
+    const bool down  = touch.num > 0;
+    const auto now   = hal.millis();
+    const int dt     = std::min<uint32_t>(now - _last_update, PressTransitionMs);
+    _last_update     = now;
+
+    if (_waiting_for_release) {
+        _waiting_for_release = down;
+        return false;
+    }
+
+    if (down) _position = {int16_t(touch.x), int16_t(touch.y)};
+    auto type =
+        down ? (_touch_down ? InputEventType::kPointerMove : InputEventType::kPointerDown) : InputEventType::kPointerUp;
+    if (type == InputEventType::kPointerMove && !_button_bounds.Contains({_position.x, _position.y, 1, 1})) {
+        type = InputEventType::kPointerUp;
+    }
+    const InputEvent input{type, now, _position};
+    const auto result = UpdateClickable({.id = 1, .bounds = _button_bounds}, &_button,
+                                        down || _touch_down ? &input : nullptr, nullptr, 0, false);
+    _touch_down       = down;
+    if (result.clicked) return true;
+
+    const int next = std::clamp(_press_ms + (result.pressed ? dt : -dt), 0, PressTransitionMs);
+    if (_press_ms != next) {
+        _press_ms = next;
+        render();
+    }
+    return false;
+}
+
+void AlarmTriggerView::render()
+{
+    const Rect screen{0, 0, _caps.width, _caps.height};
+    const int16_t cx = _caps.width / 2;
+    const int16_t cy = _caps.height / 2;
+    const int grow   = (_press_ms * 2 + PressTransitionMs / 2) / PressTransitionMs;
+    const Rect button{int16_t(_button_bounds.x - grow), int16_t(_button_bounds.y - grow),
+                      int16_t(ButtonWidth + 2 * grow), int16_t(ButtonHeight + 2 * grow)};
+
+    _list.Clear();
+    mcui::render::Canvas canvas(_list, screen);
+    canvas.FillRect(1, screen, Color::FromHex(0));
+    canvas.BlitSurface(2, stopwatch_assets::alarm_icon, {int16_t(cx - 61), int16_t(cy - 143)});
+    draw_centered_text(canvas, 3, {cx, int16_t(cy - 48)}, _time.data(), UiCommissioner108, Color::FromHex(0xffffff));
+    canvas.RoundRect(4, button, button.height / 2, pressed_color(Green, _press_ms));
+    draw_centered_text(canvas, 5, {cx, int16_t(cy + 101)}, "OK", UiMontserrat28, pressed_color(DarkGreen, _press_ms));
+    _compositor.RenderFrame(_list);
+}
+
+}  // namespace view
