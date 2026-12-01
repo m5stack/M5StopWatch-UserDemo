@@ -10,11 +10,6 @@
         "branch": "v1.5.0"
     },
     {
-        "url": "https://github.com/Forairaaaaa/smooth_ui_toolkit.git",
-        "path": "components/smooth_ui_toolkit",
-        "branch": "v2.12.1"
-    },
-    {
         "url": "https://github.com/m5stack/M5GFX.git",
         "path": "components/M5GFX",
         "branch": "0.2.19"
@@ -23,11 +18,6 @@
         "url": "https://github.com/bblanchon/ArduinoJson.git",
         "path": "components/ArduinoJson",
         "branch": "v7.4.3"
-    },
-    {
-        "url": "https://github.com/lvgl/lvgl.git",
-        "path": "components/lvgl",
-        "branch": "v9.5.0"
     },
     {
         "url": "https://github.com/m5stack/M5IOE1",
@@ -46,5 +36,10 @@
         "path": "components/BMI270_BMM150_Sensor",
         "branch": "0.1.2",
         "with_submodules": true
+    },
+    {
+        "url": "https://github.com/Forairaaaaa/mooncake-ui.git",
+        "path": "components/mooncake-ui",
+        "branch": "6a9caa81d7e653146f651a50481825bb29219621"
     }
 ]

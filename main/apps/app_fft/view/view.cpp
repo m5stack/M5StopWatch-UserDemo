@@ -4,378 +4,263 @@
  * SPDX-License-Identifier: MIT
  */
 #include "view.h"
-#include <assets/assets.h>
 #include <algorithm>
-#include <cstdio>
 #include <cmath>
+#include <cstdio>
+#include <hal/hal.h>
+#include <FftUnitFont.h>
+#include <UiMontserrat28.h>
+#include <mooncake_ui/render/canvas.h>
 
 namespace {
 
-void spectrum_draw_event_cb(lv_event_t* e);
+using namespace mcui::render;
 
-using namespace view;
-using namespace uitk::lvgl_cpp;
+constexpr auto BackgroundColor = Color::FromHex(0x1F1528);
+constexpr auto DiscColor = Color::FromHex(0xF8C6E7);
+constexpr auto FrequencyColor = Color::FromHex(0xAE5D92);
+constexpr auto UnitColor = Color::FromHex(0xD586BA);
+constexpr auto QuietBar = Color::FromHex(0xC19BFF);
+constexpr auto MidBar = Color::FromHex(0xE97AE0);
+constexpr auto LoudBar = Color::FromHex(0xFF66BC);
 
-constexpr int _panel_size       = 466;
-constexpr int _disc_size        = 137;
-constexpr int _spectrum_size    = 250;
-constexpr int _ext_draw_size    = 180;
-constexpr int _bar_rest_radius  = 82;
-constexpr int _bar_max_radius   = 156;
-constexpr int _bar_color1_stop  = 80;
-constexpr int _bar_color2_stop  = 100;
-constexpr int _bar_per_band_cnt = static_cast<int>(FftView::band_count / FftView::reduced_band_count);
+constexpr int MaxColorRadius = 156;
+constexpr int BandsPerGroup = 5;
+constexpr int AngleStep = 180 / view::FftView::BandCount;
+constexpr std::array<int, 4> BandWidths{20, 8, 4, 2};
+constexpr std::array<int, 10> Variations{994, 285, 553, 11, 792, 707, 966, 641, 852, 827};
+constexpr std::array BarPath{PathVerb::kMoveTo, PathVerb::kLineTo, PathVerb::kLineTo,
+                             PathVerb::kLineTo, PathVerb::kClose};
 
-constexpr uint32_t _bg_color    = 0x1F1528;
-constexpr uint32_t _disc_color  = 0xF8C6E7;
-constexpr uint32_t _value_color = 0xAE5D92;
-constexpr uint32_t _unit_color  = 0xD586BA;
-constexpr uint32_t _bar_color1  = 0xC19BFF;
-constexpr uint32_t _bar_color2  = 0xE97AE0;
-constexpr uint32_t _bar_color3  = 0xFF66BC;
-constexpr int _deg_step         = 180 / static_cast<int>(FftView::band_count);
+// Match the original display cadence and color interpolation on each target.
+#ifdef ESP_PLATFORM
+constexpr uint32_t RefreshMs = 33;
+constexpr int ColorMixRounding = 128;
+#else
+constexpr uint32_t RefreshMs = 16;
+constexpr int ColorMixRounding = 0;
+#endif
 
-constexpr float _view_attack_alpha  = 0.60f;
-constexpr float _view_release_alpha = 0.36f;
-constexpr float _disc_follow_alpha  = 0.40f;
-
-constexpr std::array<int, FftView::reduced_band_count> _band_widths = {20, 8, 4, 2};
-constexpr std::array<int, 10> _rnd_array                            = {994, 285, 553, 11, 792, 707, 966, 641, 852, 827};
-
-float clamp_band(float value)
+int fixed_sine(int degrees)
 {
-    return std::clamp(value, 0.0f, 1.0f);
+    constexpr double radians_per_degree = 3.14159265358979323846 / 180.0;
+    return std::lround(std::sin(degrees * radians_per_degree) * 32768.0);
 }
 
-int32_t get_cos(int32_t deg, int32_t amplitude)
+int scale_trig(int component, int radius)
 {
-    int32_t result = lv_trigo_cos(deg) * amplitude;
-    result += LV_TRIGO_SIN_MAX / 2;
-    return result >> LV_TRIGO_SHIFT;
+    return (component * radius + 16383) >> 15;
 }
 
-int32_t get_sin(int32_t deg, int32_t amplitude)
+Color mix_color(Color from, Color to, int progress)
 {
-    int32_t result = lv_trigo_sin(deg) * amplitude;
-    return (result + LV_TRIGO_SIN_MAX / 2) >> LV_TRIGO_SHIFT;
+    const auto mix = [progress](uint8_t a, uint8_t b) {
+        return uint8_t((a * (255 - progress) + b * progress + ColorMixRounding) / 255);
+    };
+    return {mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b), 255};
 }
 
-lv_color_t mix_bar_color(int radius)
+Color bar_color(int radius)
 {
-    if (radius < _bar_color1_stop) {
-        return lv_color_hex(_bar_color1);
-    }
+    if (radius > MaxColorRadius) return LoudBar;
+    if (radius > 100) return mix_color(MidBar, LoudBar, (radius - 100) * 255 / (MaxColorRadius - 100));
+    return mix_color(QuietBar, MidBar, std::max(0, radius - 80) * 255 / 20);
+}
 
-    if (radius > _bar_max_radius) {
-        return lv_color_hex(_bar_color3);
-    }
-
-    if (radius > _bar_color2_stop) {
-        return lv_color_mix(
-            lv_color_hex(_bar_color3), lv_color_hex(_bar_color2),
-            static_cast<uint8_t>(((radius - _bar_color2_stop) * 255) / (_bar_max_radius - _bar_color2_stop)));
-    }
-
-    return lv_color_mix(
-        lv_color_hex(_bar_color2), lv_color_hex(_bar_color1),
-        static_cast<uint8_t>(((radius - _bar_color1_stop) * 255) / (_bar_color2_stop - _bar_color1_stop)));
+void draw_centered_label(mcui::render::Canvas& canvas, uint32_t id, Rect disc, int y_offset,
+                         const char* text, const BitmapFont& font, Color color)
+{
+    const auto size = font.MeasureText(text, 16);
+    canvas.Text(id, {int16_t(disc.x + disc.width / 2 - size.width / 2),
+                     int16_t(disc.y + disc.height / 2 - size.height / 2 + y_offset)},
+                text, font, color);
 }
 
 }  // namespace
 
-void FftView::init(lv_obj_t* parent)
+namespace view {
+
+FftView::FftView()
+    : _caps(GetHAL().getMooncakeDisplay().Caps()),
+      _strip(_caps.width * StripRows),
+      _vector_scratch(_caps.width + 256),
+      _list(_commands.data(), _commands.size()),
+      _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
+                  {.mode = RenderMode::kPartialStrip,
+                   .primary_surface = {_strip.data(), _caps.width, StripRows, _caps.width, _caps.format},
+                   .prev_cmd_storage = _previous.data(),
+                   .prev_cmd_capacity = _previous.size(),
+                   .clear_color = BackgroundColor})
 {
-    _panel = std::make_unique<Container>(parent);
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_panel_size, _panel_size);
-    _panel->setRadius(0);
-    _panel->setBorderWidth(0);
-    _panel->setPaddingAll(0);
-    _panel->setBgColor(lv_color_hex(_bg_color));
-    _panel->setBgOpa(LV_OPA_COVER);
-    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-
-    _click_mask = std::make_unique<Container>(_panel->get());
-    _click_mask->align(LV_ALIGN_CENTER, 0, 0);
-    _click_mask->setSize(_panel_size, _panel_size);
-    _click_mask->setBgOpa(LV_OPA_TRANSP);
-    _click_mask->setBorderWidth(0);
-    _click_mask->setPaddingAll(0);
-    _click_mask->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-    _click_mask->onClick().connect([this]() { toggleCenterLabels(); });
-
-    _spectrum_panel = std::make_unique<Container>(_panel->get());
-    _spectrum_panel->align(LV_ALIGN_CENTER, 0, 0);
-    _spectrum_panel->setSize(_spectrum_size, _spectrum_size);
-    _spectrum_panel->setRadius(LV_RADIUS_CIRCLE);
-    _spectrum_panel->setBorderWidth(0);
-    _spectrum_panel->setPaddingAll(0);
-    _spectrum_panel->setBgOpa(LV_OPA_TRANSP);
-    _spectrum_panel->removeFlag(LV_OBJ_FLAG_CLICKABLE);
-    _spectrum_panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(_spectrum_panel->get(), spectrum_draw_event_cb, LV_EVENT_ALL, this);
-    lv_obj_refresh_ext_draw_size(_spectrum_panel->get());
-
-    _center_disc = std::make_unique<Container>(_panel->get());
-    _center_disc->align(LV_ALIGN_CENTER, 0, 0);
-    _center_disc->setSize(_disc_size, _disc_size);
-    _center_disc->setRadius(LV_RADIUS_CIRCLE);
-    _center_disc->setBorderWidth(0);
-    _center_disc->setPaddingAll(0);
-    _center_disc->setBgColor(lv_color_hex(_disc_color));
-    _center_disc->setBgOpa(LV_OPA_COVER);
-    _center_disc->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-
-    _peak_frequency_label = std::make_unique<Label>(_center_disc->get());
-    _peak_frequency_label->align(LV_ALIGN_CENTER, 0, -4);
-    _peak_frequency_label->setTextFont(&lv_font_montserrat_28);
-    _peak_frequency_label->setTextColor(lv_color_hex(_value_color));
-    _peak_frequency_label->setText("0.0");
-
-    _peak_frequency_unit_label = std::make_unique<Label>(_center_disc->get());
-    _peak_frequency_unit_label->align(LV_ALIGN_CENTER, 0, 24);
-    _peak_frequency_unit_label->setTextFont(&lv_font_montserrat_18);
-    _peak_frequency_unit_label->setTextColor(lv_color_hex(_unit_color));
-    _peak_frequency_unit_label->setText("Hz");
-
-    _click_mask->moveForeground();
-    applyCenterLabelVisibility();
-
-    invalidateSpectrum();
+    _radii.fill(RestRadius);
+    _rasterizer.SetVectorScratch({_vector_scratch.data(), _vector_scratch.size() * sizeof(float)});
 }
 
-void FftView::setSpectrum(const SpectrumBands& bands)
+void FftView::update(const SpectrumBands& bands, float peak_frequency_hz)
 {
-    _target_bands = bands;
-}
-
-void FftView::setPeakFrequencyHz(float frequencyHz)
-{
-    _peak_frequency_hz = std::max(0.0f, frequencyHz);
-    applyPeakFrequencyLabel();
-}
-
-void FftView::toggleCenterLabels()
-{
-    _show_center_labels = !_show_center_labels;
-    applyCenterLabelVisibility();
-}
-
-void FftView::applyCenterLabelVisibility()
-{
-    if (_peak_frequency_label) {
-        _peak_frequency_label->setHidden(!_show_center_labels);
+    if (GetHAL().refreshMooncakeFrameIfNeeded(_compositor)) {
+        _touch_down = false;
+        _needs_frame = true;
+    }
+    const Rect screen{0, 0, _caps.width, _caps.height};
+    const auto touch = GetHAL().getTouchPoint();
+    if (touch.num > 0) {
+        _touch_down = screen.Contains({int16_t(touch.x), int16_t(touch.y), 1, 1});
+    } else if (_touch_down) {
+        _touch_down = false;
+        _show_labels = !_show_labels;
+        _needs_frame = true;
     }
 
-    if (_peak_frequency_unit_label) {
-        _peak_frequency_unit_label->setHidden(!_show_center_labels);
-    }
-}
-
-void FftView::update()
-{
-    bool changed = false;
-
-    for (std::size_t i = 0; i < band_count; ++i) {
-        float target   = clamp_band(_target_bands[i]);
-        float current  = _display_bands[i];
-        float alpha    = target > current ? _view_attack_alpha : _view_release_alpha;
-        float smoothed = current + (target - current) * alpha;
-
-        if (std::fabs(smoothed - current) > 0.0015f) {
-            changed = true;
-        }
-
-        _display_bands[i] = smoothed;
+    for (std::size_t i = 0; i < BandCount; ++i) {
+        const float target = std::clamp(bands[i], 0.0f, 1.0f);
+        const float delta = target - _display_bands[i];
+        const float movement = delta * (delta > 0.0f ? 0.60f : 0.36f);
+        _display_bands[i] += movement;
+        _redraw_spectrum |= std::fabs(movement) > 0.0015f;
     }
 
     updateReducedBands();
-    updateMotionState();
-    updateCenterDisc();
+    updateMotion();
 
-    if (changed) {
-        invalidateSpectrum();
+    const float pulse = std::clamp(_reduced_bands[0] * 0.08f + _reduced_bands[1] * 0.025f, 0.0f, 0.1f);
+    _disc_scale += (1.0f + pulse - _disc_scale) * 0.40f;
+    const int disc_size = std::lround(DiscSize * _disc_scale);
+    _needs_frame |= _disc_size != disc_size;
+    _disc_size = disc_size;
+
+    std::array<char, 16> frequency{};
+    std::snprintf(frequency.data(), frequency.size(), "%.0f", std::max(0.0f, peak_frequency_hz));
+    _needs_frame |= _show_labels && _frequency != frequency;
+    _frequency = frequency;
+
+    // Sample on each App update. Coalesce display work to the legacy refresh cadence.
+    const uint32_t now = GetHAL().millis();
+    const uint32_t elapsed = now - _last_frame_ms;
+    if ((_needs_frame || _redraw_spectrum) && elapsed >= RefreshMs) {
+        render();
+        _last_frame_ms = now - elapsed % RefreshMs;
     }
-}
-
-void FftView::updateCenterDisc()
-{
-    if (_center_disc == nullptr) {
-        return;
-    }
-
-    float pulse        = std::clamp(_reduced_bands[0] * 0.08f + _reduced_bands[1] * 0.025f, 0.0f, 0.1f);
-    float target_scale = 1.0f + pulse;
-    _disc_scale += (target_scale - _disc_scale) * _disc_follow_alpha;
-
-    int size = static_cast<int>(std::lround(_disc_size * _disc_scale));
-    _center_disc->setSize(size, size);
-    _center_disc->align(LV_ALIGN_CENTER, 0, 0);
-}
-
-void FftView::applyPeakFrequencyLabel()
-{
-    if (_peak_frequency_label == nullptr) {
-        return;
-    }
-
-    char buffer[16] = {};
-    std::snprintf(buffer, sizeof(buffer), "%.0f", _peak_frequency_hz);
-    _peak_frequency_label->setText(buffer);
 }
 
 void FftView::updateReducedBands()
 {
-    for (std::size_t band = 0; band < reduced_band_count; ++band) {
-        std::size_t start  = band * _bar_per_band_cnt;
-        std::size_t end    = start + _bar_per_band_cnt;
+    for (std::size_t band = 0; band < ReducedBandCount; ++band) {
         float weighted_sum = 0.0f;
-        float weight_sum   = 0.0f;
-
-        for (std::size_t i = start; i < end; ++i) {
-            float local    = static_cast<float>(i - start) / static_cast<float>(_bar_per_band_cnt - 1);
-            float emphasis = 1.0f - local * 0.35f;
-            weighted_sum += _display_bands[i] * emphasis;
-            weight_sum += emphasis;
+        float weight_sum = 0.0f;
+        for (int i = 0; i < BandsPerGroup; ++i) {
+            const float weight = 1.0f - float(i) / (BandsPerGroup - 1) * 0.35f;
+            weighted_sum += _display_bands[band * BandsPerGroup + i] * weight;
+            weight_sum += weight;
         }
-
-        _reduced_bands[band] = weight_sum > 0.0f ? weighted_sum / weight_sum : 0.0f;
+        _reduced_bands[band] = weighted_sum / weight_sum;
     }
 }
 
-void FftView::updateMotionState()
+void FftView::updateMotion()
 {
-    _bar_blend += 0.035f;
-    if (_bar_blend >= 1.0f) {
-        _bar_blend -= 1.0f;
-        _bar_ofs = (_bar_ofs + 1) % static_cast<int>(_rnd_array.size());
+    _blend += 0.035f;
+    if (_blend >= 1.0f) {
+        _blend -= 1.0f;
+        _variation = (_variation + 1) % Variations.size();
     }
 
-    if (_bass_cooldown > 0) {
-        --_bass_cooldown;
-    }
-
-    float bass = _reduced_bands[0];
+    if (_bass_cooldown > 0) --_bass_cooldown;
+    const float bass = _reduced_bands[0];
     if (bass > 0.84f && _bass_cooldown == 0) {
-        ++_bass_hit_count;
         _bass_cooldown = 14;
-        if (_bass_hit_count >= 3) {
-            _bass_hit_count = 0;
-            _bar_ofs        = (_bar_ofs + 1) % static_cast<int>(_rnd_array.size());
+        if (++_bass_hits == 3) {
+            _bass_hits = 0;
+            _variation = (_variation + 1) % Variations.size();
+        }
+    }
+    if (bass < 0.12f) _rotation = (_rotation + 1) % BandCount;
+}
+
+void FftView::updateRadii()
+{
+    static const auto envelope = [] {
+        std::array<std::array<int, BandCount>, ReducedBandCount> result{};
+        for (std::size_t band = 0; band < ReducedBandCount; ++band) {
+            const int width = BandWidths[band];
+            for (int i = 0; i < width; ++i) {
+                const int index = (int(band) * BandsPerGroup - width / 2 + i + int(BandCount)) % BandCount;
+                result[band][index] = scale_trig(fixed_sine(i * 360 / width + 270), 180) + 180;
+            }
+        }
+        return result;
+    }();
+
+    std::array<int, BandCount> profile;
+    profile.fill(RestRadius);
+    for (std::size_t band = 0; band < ReducedBandCount; ++band) {
+        const int amplitude = (MaxColorRadius - RestRadius) * std::clamp(_reduced_bands[band], 0.0f, 1.0f);
+        for (std::size_t i = 0; i < BandCount; ++i) {
+            profile[i] += (amplitude * envelope[band][i]) >> 9;
         }
     }
 
-    if (bass < 0.12f) {
-        _bar_rot = (_bar_rot + _rotation_dir + static_cast<int>(band_count)) % static_cast<int>(band_count);
+    const int offset = Variations[_variation] + _rotation;
+    const int next_offset = Variations[(_variation + 1) % Variations.size()] + _rotation;
+    for (std::size_t i = 0; i < BandCount; ++i) {
+        const int start = profile[(i + offset) % BandCount];
+        const int end = profile[(i + next_offset) % BandCount];
+        _radii[i] = start + (end - start) * _blend;
     }
 }
 
-void FftView::invalidateSpectrum()
+void FftView::render()
 {
-    if (_spectrum_panel) {
-        lv_obj_invalidate(_spectrum_panel->get());
-    }
-}
+    if (_redraw_spectrum) updateRadii();
 
-namespace {
+    static const auto directions = [] {
+        std::array<std::array<int, 4>, BandCount> result{};
+        for (std::size_t i = 0; i < BandCount; ++i) {
+            const int a = int(i) * AngleStep + 91;
+            const int b = int(i) * AngleStep + 90 + AngleStep - 1;
+            result[i] = {fixed_sine(a + 90), fixed_sine(a), fixed_sine(b + 90), fixed_sine(b)};
+        }
+        return result;
+    }();
 
-void spectrum_draw_event_cb(lv_event_t* e)
-{
-    auto* view = static_cast<FftView*>(lv_event_get_user_data(e));
-    if (view == nullptr) {
-        return;
-    }
-
-    lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_REFR_EXT_DRAW_SIZE) {
-        lv_event_set_ext_draw_size(e, _ext_draw_size);
-        return;
-    }
-
-    if (code == LV_EVENT_COVER_CHECK) {
-        lv_event_set_cover_res(e, LV_COVER_RES_NOT_COVER);
-        return;
-    }
-
-    if (code != LV_EVENT_DRAW_MAIN_BEGIN) {
-        return;
-    }
-
-    lv_obj_t* obj     = lv_event_get_target_obj(e);
-    lv_layer_t* layer = lv_event_get_layer(e);
-    lv_opa_t opa      = lv_obj_get_style_opa_recursive(obj, LV_PART_MAIN);
-    if (opa <= LV_OPA_MIN) {
-        return;
-    }
-
-    lv_area_t coords;
-    lv_obj_get_coords(obj, &coords);
-
-    lv_point_t center = {
-        static_cast<lv_coord_t>(coords.x1 + lv_obj_get_width(obj) / 2),
-        static_cast<lv_coord_t>(coords.y1 + lv_obj_get_height(obj) / 2),
-    };
-
-    lv_draw_triangle_dsc_t draw_dsc;
-    lv_draw_triangle_dsc_init(&draw_dsc);
-    draw_dsc.opa = LV_OPA_COVER;
-
-    std::array<int, FftView::band_count> radii = {};
-    radii.fill(_bar_rest_radius);
-
-    for (std::size_t s = 0; s < FftView::reduced_band_count; ++s) {
-        int band_w    = _band_widths[s];
-        int amplitude = static_cast<int>((_bar_max_radius - _bar_rest_radius) * clamp_band(view->reducedBands()[s]));
-
-        for (int f = 0; f < band_w; ++f) {
-            int32_t ampl_mod = get_cos(f * 360 / band_w + 180, 180) + 180;
-            int t            = _bar_per_band_cnt * static_cast<int>(s) - band_w / 2 + f;
-            if (t < 0) {
-                t += static_cast<int>(FftView::band_count);
-            }
-            if (t >= static_cast<int>(FftView::band_count)) {
-                t -= static_cast<int>(FftView::band_count);
-            }
-
-            radii[t] += (amplitude * ampl_mod) >> 9;
+    const Rect screen{0, 0, _caps.width, _caps.height};
+    const float cx = screen.width / 2;
+    const float cy = screen.height / 2;
+    _list.Clear();
+    mcui::render::Canvas canvas(_list, screen);
+    canvas.FillRect(1, screen, BackgroundColor);
+    for (std::size_t i = 0; i < BandCount; ++i) {
+        const int radius = _radii[i];
+        const auto& direction = directions[i];
+        const float x1 = scale_trig(direction[0], radius);
+        const float y1 = scale_trig(direction[1], radius);
+        const float x2 = scale_trig(direction[2], radius);
+        const float y2 = scale_trig(direction[3], radius);
+        // The opaque disc hides the triangle tips. Stop well inside its minimum radius.
+        const float inner = 64.0f / radius;
+        const auto paint = Paint::Solid(bar_color(radius));
+        for (std::size_t side = 0; side < 2; ++side) {
+            const float sign = side == 0 ? 1.0f : -1.0f;
+            const std::size_t index = i * 2 + side;
+            auto& points = _vertices[index];
+            points = {{{cx + sign * x1, cy + y1}, {cx + sign * x2, cy + y2},
+                       {cx + sign * x2 * inner, cy + y2 * inner}, {cx + sign * x1 * inner, cy + y1 * inner}}};
+            const PathView path{BarPath.data(), points.data(), uint16_t(BarPath.size()), uint16_t(points.size())};
+            canvas.FillPath(2 + index, path,
+                            paint, FillRule::kNonZero, Matrix2D::Identity(), radius);
         }
     }
 
-    for (std::size_t i = 0; i < FftView::band_count; ++i) {
-        int j          = (static_cast<int>(i) + view->barRotation() +
-                          _rnd_array[view->barOffset() % static_cast<int>(_rnd_array.size())]) %
-                         static_cast<int>(FftView::band_count);
-        int k          = (static_cast<int>(i) + view->barRotation() +
-                          _rnd_array[(view->barOffset() + 1) % static_cast<int>(_rnd_array.size())]) %
-                         static_cast<int>(FftView::band_count);
-        int radius     = static_cast<int>(radii[k] * view->barBlend() + radii[j] * (1.0f - view->barBlend()));
-        draw_dsc.color = mix_bar_color(radius);
-
-        int32_t deg_space   = 1;
-        int32_t deg         = static_cast<int32_t>(i) * _deg_step + 90;
-        int32_t outer_deg_a = deg + deg_space;
-        int32_t outer_deg_b = deg + _deg_step - deg_space;
-
-        int32_t x1_out = get_cos(outer_deg_a, radius);
-        int32_t y1_out = get_sin(outer_deg_a, radius);
-        int32_t x2_out = get_cos(outer_deg_b, radius);
-        int32_t y2_out = get_sin(outer_deg_b, radius);
-        int32_t x_in   = get_cos(outer_deg_b, 0);
-        int32_t y_in   = get_sin(outer_deg_b, 0);
-
-        draw_dsc.p[0].x = center.x + x1_out;
-        draw_dsc.p[0].y = center.y + y1_out;
-        draw_dsc.p[1].x = center.x + x2_out;
-        draw_dsc.p[1].y = center.y + y2_out;
-        draw_dsc.p[2].x = center.x + x_in;
-        draw_dsc.p[2].y = center.y + y_in;
-        lv_draw_triangle(layer, &draw_dsc);
-
-        draw_dsc.p[0].x = center.x - x1_out;
-        draw_dsc.p[1].x = center.x - x2_out;
-        draw_dsc.p[2].x = center.x - x_in;
-        lv_draw_triangle(layer, &draw_dsc);
+    const Rect disc{int16_t(screen.width / 2 - _disc_size / 2), int16_t(screen.height / 2 - _disc_size / 2),
+                    int16_t(_disc_size), int16_t(_disc_size)};
+    canvas.RoundRect(CommandCount - 2, disc, _disc_size / 2, DiscColor);
+    if (_show_labels) {
+        draw_centered_label(canvas, CommandCount - 1, disc, -4, _frequency.data(), UiMontserrat28, FrequencyColor);
+        draw_centered_label(canvas, CommandCount, disc, 24, "Hz", FftUnitFont, UnitColor);
     }
+    const auto stats = _compositor.RenderFrame(_list);
+    _needs_frame = stats.status != RenderStatus::kOk && stats.status != RenderStatus::kIdle;
+    _redraw_spectrum = false;
 }
 
-}  // namespace
+}  // namespace view

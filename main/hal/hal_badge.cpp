@@ -4,14 +4,17 @@
  * SPDX-License-Identifier: MIT
  */
 #include "hal.h"
+#include "badge_image.h"
 #include "utils/config_ap/config_ap.h"
 
-#include <assets/assets.h>
+#include <esp_heap_caps.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstdio>
-#include <cstring>
+#include <memory>
 #include <string>
+#include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -24,13 +27,25 @@ namespace {
 constexpr const char* _badge_dir            = "/spiflash/badge";
 constexpr const char* _active_slot_file     = "/spiflash/badge/active_slot.txt";
 constexpr std::size_t _max_badge_slot_count = 6;
+constexpr std::string_view _jpeg_extensions[]{"jpg", "jpeg"};
 
-std::string slot_meta_path(std::size_t slot)
-{
-    char path[96] = {};
-    snprintf(path, sizeof(path), "%s/slot_%u.meta", _badge_dir, static_cast<unsigned>(slot));
-    return std::string(path);
-}
+using namespace mcui::render;
+
+class BadgeAllocator final : public IAllocator {
+public:
+    void* Allocate(const AllocRequest& request) override
+    {
+        const auto alignment = std::max(request.alignment, sizeof(void*));
+        return heap_caps_aligned_alloc(alignment, request.bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+
+    void Deallocate(void* ptr, const AllocRequest&) override
+    {
+        heap_caps_free(ptr);
+    }
+};
+
+BadgeAllocator badge_allocator;
 
 std::string slot_image_path(std::size_t slot, std::string_view extension)
 {
@@ -104,37 +119,6 @@ std::string read_text_file(const std::string& path)
     return text;
 }
 
-std::string normalize_extension(std::string file_name, std::string content_type)
-{
-    auto normalize = [](std::string& text) {
-        for (char& ch : text) {
-            if (ch >= 'A' && ch <= 'Z') {
-                ch = static_cast<char>(ch - 'A' + 'a');
-            }
-        }
-    };
-
-    normalize(file_name);
-    normalize(content_type);
-
-    const auto dot = file_name.find_last_of('.');
-    if (dot != std::string::npos) {
-        const std::string ext = file_name.substr(dot + 1);
-        if (ext == "png" || ext == "jpg" || ext == "jpeg") {
-            return ext == "jpeg" ? "jpg" : ext;
-        }
-    }
-
-    if (content_type.find("png") != std::string::npos) {
-        return "png";
-    }
-    if (content_type.find("jpeg") != std::string::npos || content_type.find("jpg") != std::string::npos) {
-        return "jpg";
-    }
-
-    return {};
-}
-
 std::size_t read_active_slot()
 {
     const std::string text = read_text_file(_active_slot_file);
@@ -151,32 +135,16 @@ std::size_t read_active_slot()
     return static_cast<std::size_t>(slot);
 }
 
-std::string read_slot_extension(std::size_t slot)
+std::string find_slot_image(std::size_t slot)
 {
-    std::string ext = read_text_file(slot_meta_path(slot));
-    if (ext == "png" || ext == "jpg") {
-        return ext;
-    }
-
-    for (const auto* candidate : {"png", "jpg", "jpeg"}) {
-        const std::string path = slot_image_path(slot, candidate);
+    for (const auto extension : _jpeg_extensions) {
+        std::string path = slot_image_path(slot, extension);
         if (access(path.c_str(), R_OK) == 0) {
-            return std::string(strcmp(candidate, "jpeg") == 0 ? "jpg" : candidate);
+            return path;
         }
     }
 
     return {};
-}
-
-std::string slot_content_type(std::string_view extension)
-{
-    if (extension == "jpg" || extension == "jpeg") {
-        return "image/jpeg";
-    }
-    if (extension == "png") {
-        return "image/png";
-    }
-    return "application/octet-stream";
 }
 
 bool read_binary_file(const std::string& path, std::vector<uint8_t>& data)
@@ -205,7 +173,7 @@ bool read_binary_file(const std::string& path, std::vector<uint8_t>& data)
 
 bool is_slot_available(std::size_t slot)
 {
-    return !read_slot_extension(slot).empty();
+    return !find_slot_image(slot).empty();
 }
 
 bool persist_active_slot(std::size_t slot)
@@ -236,45 +204,46 @@ std::size_t find_first_available_slot()
     return _max_badge_slot_count;
 }
 
-std::size_t find_available_slot(std::size_t current_slot, int direction)
+bool load_badge_slot(OwnedSurface& image, PixelFormat format, std::size_t slot)
 {
-    if (direction == 0) {
-        return _max_badge_slot_count;
-    }
+    const std::string path = find_slot_image(slot);
+    if (path.empty()) return false;
+    const std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path.c_str(), "rb"), fclose);
+    if (!file) return false;
 
-    for (std::size_t step = 1; step <= _max_badge_slot_count; ++step) {
-        const std::size_t slot =
-            static_cast<std::size_t>((static_cast<int>(current_slot) + direction * static_cast<int>(step) +
-                                      static_cast<int>(_max_badge_slot_count)) %
-                                     static_cast<int>(_max_badge_slot_count));
-        if (is_slot_available(slot)) {
-            return slot;
-        }
-    }
-
-    return _max_badge_slot_count;
-}
-
-bool load_badge_slot(lv_obj_t* image, std::size_t slot)
-{
-    if (image == nullptr || slot >= _max_badge_slot_count) {
+    const ReadStream stream{
+        .read = +[](void* source, uint8_t* dst, std::size_t size) -> int32_t {
+            auto* input = static_cast<FILE*>(source);
+            const auto bytes = fread(dst, 1, size, input);
+            return ferror(input) ? -1 : static_cast<int32_t>(bytes);
+        },
+        .user_data = file.get(),
+    };
+    ImageInfo info{};
+    if (ProbeJpegHeader(stream, info) != CodecStatus::kOk || std::fseek(file.get(), 0, SEEK_SET) != 0) {
+        mclog::tagWarn(_tag, "invalid badge image header, slot={}", slot);
         return false;
     }
 
-    const std::string extension = read_slot_extension(slot);
-    if (extension.empty()) {
+    const auto crop = badge::visible_image(info.width, info.height);
+    OwnedSurface candidate;
+    if (candidate.Create(badge_allocator, crop.width, crop.height, format, MemoryDomain::kPsramRequired) !=
+        RenderStatus::kOk) {
         return false;
     }
 
-    const std::string fs_path = slot_image_path(slot, extension);
-    if (access(fs_path.c_str(), R_OK) != 0) {
+    const auto scratch_bytes = JpegStreamDecoderScratchBytes(info.width);
+    const std::unique_ptr<void, decltype(&heap_caps_free)> scratch(
+        heap_caps_malloc(scratch_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), heap_caps_free);
+    if (!scratch) return false;
+    const auto status = badge::decode_jpeg(stream, {scratch.get(), scratch_bytes}, candidate.MutableSurface(), crop);
+    if (status != CodecStatus::kOk) {
+        mclog::tagWarn(_tag, "could not decode badge slot {}, status={}", slot, static_cast<int>(status));
         return false;
     }
-
-    const std::string lvgl_path = std::string("A:") + fs_path;
-    lv_image_set_src(image, lvgl_path.c_str());
+    image = std::move(candidate);
     persist_active_slot(slot);
-    mclog::tagInfo(_tag, "load badge image from {}, slot={}", fs_path, slot);
+    mclog::tagInfo(_tag, "load badge image from {}, slot={}", path, slot);
     return true;
 }
 
@@ -286,36 +255,35 @@ badge::config_ap::BadgeState make_badge_state()
     state.slots.reserve(_max_badge_slot_count);
 
     for (std::size_t slot = 0; slot < _max_badge_slot_count; ++slot) {
+        const bool has_image = is_slot_available(slot);
         state.slots.push_back({
             .slot     = slot,
-            .hasImage = is_slot_available(slot),
-            .isActive = slot == state.activeSlot,
+            .hasImage = has_image,
+            .isActive = has_image && slot == state.activeSlot,
         });
     }
 
     return state;
 }
 
-bool get_badge_image(std::size_t slot, badge::config_ap::ImageData& image, std::string& message)
+bool get_badge_image(std::size_t slot, std::vector<uint8_t>& image, std::string& message)
 {
     if (slot >= _max_badge_slot_count) {
         message = "invalid badge slot";
         return false;
     }
 
-    const std::string extension = read_slot_extension(slot);
-    if (extension.empty()) {
+    const std::string path = find_slot_image(slot);
+    if (path.empty()) {
         message = "badge image not found";
         return false;
     }
 
-    const std::string path = slot_image_path(slot, extension);
-    if (!read_binary_file(path, image.data)) {
+    if (!read_binary_file(path, image)) {
         message = "failed to read image file";
         return false;
     }
 
-    image.contentType = slot_content_type(extension);
     return true;
 }
 
@@ -346,16 +314,11 @@ bool delete_badge_slot(std::size_t slot, std::string& message)
     }
 
     bool deleted = false;
-    for (const auto* candidate : {"png", "jpg", "jpeg"}) {
-        const std::string path = slot_image_path(slot, candidate);
+    for (const auto extension : _jpeg_extensions) {
+        const std::string path = slot_image_path(slot, extension);
         if (unlink(path.c_str()) == 0) {
             deleted = true;
         }
-    }
-
-    const std::string meta_path = slot_meta_path(slot);
-    if (unlink(meta_path.c_str()) == 0) {
-        deleted = true;
     }
 
     if (!deleted) {
@@ -386,18 +349,17 @@ bool save_badge_upload(const badge::config_ap::UploadRequest& request, std::stri
         message = "empty upload body";
         return false;
     }
+    ImageInfo info{};
+    if (ProbeJpegHeader(request.data.data(), request.data.size(), info) != CodecStatus::kOk) {
+        message = "only baseline JPEG images are supported";
+        return false;
+    }
     if (!ensure_badge_dir()) {
         message = "failed to create badge directory";
         return false;
     }
 
-    const std::string extension = normalize_extension(request.fileName, request.contentType);
-    if (extension != "jpg") {
-        message = "only jpg images are supported";
-        return false;
-    }
-
-    const std::string final_path = slot_image_path(request.slot, extension);
+    const std::string final_path = slot_image_path(request.slot, _jpeg_extensions[0]);
     const std::string temp_path  = final_path + ".tmp";
     if (!write_binary_file(temp_path, request.data)) {
         message = "failed to store image";
@@ -416,19 +378,7 @@ bool save_badge_upload(const badge::config_ap::UploadRequest& request, std::stri
         return false;
     }
 
-    for (const auto* candidate : {"png", "jpg", "jpeg"}) {
-        if (extension == candidate || (extension == "jpg" && strcmp(candidate, "jpeg") == 0)) {
-            continue;
-        }
-        const std::string old_path = slot_image_path(request.slot, candidate);
-        unlink(old_path.c_str());
-    }
-
-    if (!write_text_file(slot_meta_path(request.slot), extension)) {
-        message = "failed to store image metadata";
-        return false;
-    }
-    if (!write_text_file(_active_slot_file, std::to_string(request.slot))) {
+    if (!persist_active_slot(request.slot)) {
         message = "failed to store active slot";
         return false;
     }
@@ -440,50 +390,20 @@ bool save_badge_upload(const badge::config_ap::UploadRequest& request, std::stri
 
 }  // namespace
 
-bool Hal::loadBadgeImage(lv_obj_t* image)
+bool Hal::loadBadgeImage(OwnedSurface& image, PixelFormat format, int direction)
 {
-    if (image == nullptr) {
-        return false;
+    const int active = read_active_slot();
+    const int slots = _max_badge_slot_count;
+    if (direction == 0 && load_badge_slot(image, format, active)) return true;
+
+    for (int step = 0; step < slots; ++step) {
+        // On open select the saved slot then scan from the beginning. A/B wrap from the saved slot.
+        const int slot = direction == 0 ? step : (active + direction * (step + 1) + slots) % slots;
+        if (slot == active && direction == 0) continue;
+        if (load_badge_slot(image, format, slot)) return true;
     }
 
-    const std::size_t active_slot = read_active_slot();
-    if (load_badge_slot(image, active_slot)) {
-        return true;
-    }
-
-    const std::size_t fallback_slot = find_first_available_slot();
-    if (fallback_slot < _max_badge_slot_count && load_badge_slot(image, fallback_slot)) {
-        return true;
-    }
-
-    lv_image_set_src(image, &icon_badge);
-    mclog::tagWarn(_tag, "badge image not found, use default asset");
-    return false;
-}
-
-bool Hal::loadNextBadgeImage(lv_obj_t* image)
-{
-    mclog::tagInfo(_tag, "load next badge image");
-
-    const std::size_t slot = find_available_slot(read_active_slot(), 1);
-    if (slot < _max_badge_slot_count) {
-        return load_badge_slot(image, slot);
-    }
-
-    lv_image_set_src(image, &icon_badge);
-    return false;
-}
-
-bool Hal::loadPreviousBadgeImage(lv_obj_t* image)
-{
-    mclog::tagInfo(_tag, "load previous badge image");
-
-    const std::size_t slot = find_available_slot(read_active_slot(), -1);
-    if (slot < _max_badge_slot_count) {
-        return load_badge_slot(image, slot);
-    }
-
-    lv_image_set_src(image, &icon_badge);
+    image.Destroy();
     return false;
 }
 

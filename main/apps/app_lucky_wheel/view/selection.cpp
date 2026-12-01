@@ -4,90 +4,180 @@
  * SPDX-License-Identifier: MIT
  */
 #include "view.h"
-#include <assets/assets.h>
+#include <LauncherTitleFont.h>
+#include <hal/hal.h>
+#include <UiMontserrat28.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
-using namespace view;
-using namespace uitk::lvgl_cpp;
-
+namespace view {
 namespace {
 
-constexpr int _panel_size      = 466;
-constexpr int _selector_width  = 374;
-constexpr int _selector_height = 200;
-constexpr int _ok_width        = 374;
-constexpr int _ok_height       = 130;
+using namespace mcui::core;
+using namespace mcui::kit;
+using namespace mcui::render;
 
-constexpr uint32_t _bg_color                = 0x3B3B3B;
-constexpr uint32_t _selector_color          = 0x4C4C4C;
-constexpr uint32_t _selector_selected_color = 0x737373;
-constexpr uint32_t _title_color             = 0xFFFFFF;
-constexpr uint32_t _selector_text_color     = 0xFFFFFF;
-constexpr uint32_t _ok_color                = 0x4AD78C;
-constexpr uint32_t _ok_text_color           = 0x0F5831;
+constexpr int16_t RollerHeight = 164;
+constexpr int16_t RowHeight = 46;
+constexpr int16_t ControlWidth = 374;
+constexpr int16_t ButtonHeight = 130;
+constexpr int16_t PressOverflow = 2;
+constexpr Color Background = Color::FromHex(0x3b3b3b);
+constexpr Color White = Color::FromHex(0xffffff);
+constexpr Color Ok = Color::FromHex(0x4ad78c);
+constexpr Color OkText = Color::FromHex(0x0f5831);
+constexpr std::array Options{"2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13",
+                             "14", "15", "16", "17", "18"};
+
+void centerText(Canvas& canvas, uint32_t id, int x, int y, const char* text, const BitmapFont& font,
+                Color color)
+{
+    const auto size = font.MeasureText(text, std::strlen(text));
+    canvas.Text(id, {int16_t(x - size.width / 2), int16_t(y)}, text, font, color);
+}
+
+void drawRoller(Canvas& canvas, WidgetId id, const Rect& bounds, const RollerProps& props,
+                const RollerResult& state, const Theme&, void*)
+{
+    canvas.RoundRect(SubDrawId(id, 0), bounds, 52, Color::FromHex(0x4c4c4c));
+    const int center_y = bounds.y + bounds.height / 2;
+    const int center_x = bounds.x + bounds.width / 2;
+    canvas.FillRect(SubDrawId(id, 1), {bounds.x, int16_t(center_y - 23), bounds.width, 47},
+                    Color::FromHex(0x737373));
+
+    const int row = int(std::floor(state.visual_index));
+    for (int i = std::max(0, row - 2); i < std::min(int(props.option_count), row + 4); ++i) {
+        const int y = center_y + std::lround((i - state.visual_index) * props.item_height) -
+                      UiMontserrat28.line_height / 2;
+        if (y + UiMontserrat28.line_height <= bounds.y || y >= bounds.Bottom()) continue;
+        centerText(canvas, SubDrawId(id, 2 + i), center_x, y, props.options[i], UiMontserrat28, White);
+    }
+}
+
+void drawOk(Canvas& canvas, WidgetId id, const Rect& bounds, const ButtonProps& props,
+            const ClickableResult& state, const Theme&, void*)
+{
+    const int inset = state.pressed ? 0 : PressOverflow;
+    const Rect box{int16_t(bounds.x + inset), int16_t(bounds.y + inset),
+                   int16_t(bounds.width - 2 * inset), int16_t(bounds.height - 2 * inset)};
+    canvas.RoundRect(SubDrawId(id, 0), box, box.height / 2, Ok);
+    centerText(canvas, SubDrawId(id, 1), bounds.x + bounds.width / 2,
+               bounds.y + (bounds.height - UiMontserrat28.line_height) / 2, props.label, UiMontserrat28, OkText);
+}
+
+int centeredIndex(const RollerState& roller)
+{
+    return std::clamp(int(std::lround(roller.visual_offset / RowHeight)), 0, int(Options.size()) - 1);
+}
 
 }  // namespace
 
-void SelectionView::init(lv_obj_t* parent)
+LuckyWheelView::LuckyWheelView()
+    : _caps(GetHAL().getMooncakeDisplay().Caps()),
+      _screen{0, 0, _caps.width, _caps.height},
+      _gesture({_caps.width, _caps.height}, {.drag_threshold_px = 10}),
+      _state(_slots.data(), _slots.size()),
+      _hits{HitRegistry(_hit_storage[0].data(), HitCount), HitRegistry(_hit_storage[1].data(), HitCount)},
+      _strip(size_t(_caps.width) * StripRows),
+      _list(_commands.data(), _commands.size()),
+      _compositor(GetHAL().getMooncakeDisplay(), _rasterizer,
+                  {.mode = RenderMode::kPartialStrip,
+                   .primary_surface = {_strip.data(), _caps.width, StripRows, _caps.width, _caps.format},
+                   .prev_cmd_storage = _previous.data(), .prev_cmd_capacity = _previous.size()})
 {
-    _panel = std::make_unique<Container>(parent);
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_panel_size, _panel_size);
-    _panel->setRadius(0);
-    _panel->setBorderWidth(0);
-    _panel->setPaddingAll(0);
-    _panel->setBgColor(lv_color_hex(_bg_color));
-    _panel->setBgOpa(LV_OPA_COVER);
-    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-
-    _title_label = std::make_unique<Label>(_panel->get());
-    _title_label->align(LV_ALIGN_TOP_MID, 0, 75);
-    _title_label->setText("Number of Options");
-    _title_label->setTextFont(&MontserratSemiBold26);
-    _title_label->setTextColor(lv_color_hex(_title_color));
-
-    _selector = std::make_unique<Roller>(_panel->get());
-    _selector->align(LV_ALIGN_CENTER, 0, -13);
-    _selector->setSize(_selector_width, _selector_height);
-    _selector->setOptions("2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18", LV_ROLLER_MODE_NORMAL);
-    _selector->setVisibleRowCount(5);
-    _selector->setSelected(0, LV_ANIM_OFF);
-    lv_obj_set_style_radius(_selector->get(), 52, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(_selector->get(), lv_color_hex(_selector_color), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(_selector->get(), LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(_selector->get(), 0, LV_PART_MAIN);
-    lv_obj_set_style_text_font(_selector->get(), &lv_font_montserrat_28, LV_PART_MAIN);
-    lv_obj_set_style_text_color(_selector->get(), lv_color_hex(_selector_text_color), LV_PART_MAIN);
-    lv_obj_set_style_text_align(_selector->get(), LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(_selector->get(), 24, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(_selector->get(), lv_color_hex(_selector_selected_color), LV_PART_SELECTED);
-    lv_obj_set_style_bg_opa(_selector->get(), LV_OPA_COVER, LV_PART_SELECTED);
-    lv_obj_set_style_text_font(_selector->get(), &lv_font_montserrat_28, LV_PART_SELECTED);
-    lv_obj_set_style_text_color(_selector->get(), lv_color_hex(_selector_text_color), LV_PART_SELECTED);
-    lv_obj_set_style_text_align(_selector->get(), LV_TEXT_ALIGN_CENTER, LV_PART_SELECTED);
-    lv_obj_set_style_border_width(_selector->get(), 0, LV_PART_SELECTED);
-
-    _ok_button = std::make_unique<Button>(_panel->get());
-    _ok_button->align(LV_ALIGN_CENTER, 0, 175);
-    _ok_button->setSize(_ok_width, _ok_height);
-    _ok_button->setRadius(77);
-    _ok_button->setBorderWidth(0);
-    _ok_button->setShadowWidth(0);
-    _ok_button->setBgColor(lv_color_hex(_ok_color));
-    _ok_button->label().setText("OK");
-    _ok_button->label().setTextFont(&lv_font_montserrat_28);
-    _ok_button->label().setTextColor(lv_color_hex(_ok_text_color));
-    _ok_button->label().align(LV_ALIGN_CENTER, 0, 0);
-    _ok_button->onClick().connect([this]() {
-        _confirmed_option_count = selectedOptionCount();
-        _is_confirmed           = true;
-    });
 }
 
-int SelectionView::selectedOptionCount() const
+void LuckyWheelView::startSpin(SpinDirection direction)
 {
-    if (_selector == nullptr) {
-        return 2;
+    if (_wheel && _wheel->startSpin(direction, GetHAL().millis())) _needs_frame = true;
+}
+
+void LuckyWheelView::update()
+{
+    auto& hal = GetHAL();
+    const auto now = hal.millis();
+    if (hal.refreshMooncakeFrameIfNeeded(_compositor)) {
+        _gesture.Reset();
+        _state.Clear();
+        _touch_down = false;
+        _wait_for_release = true;
+        if (!_wheel && _roller.IsActive()) {
+            if (!_roller.has_target) _count_index = centeredIndex(_roller);
+            _roller.SnapTo(_count_index, RowHeight);
+        }
+        _needs_frame = true;
     }
+    const auto touch = hal.getTouchPoint();
+    if (touch.num == 0) _wait_for_release = false;
+    const bool down = touch.num > 0 && !_wait_for_release;
+    const Point position = down ? Point{int16_t(touch.x), int16_t(touch.y)} : _position;
+    const bool changed = down != _touch_down || (down && (position.x != _position.x || position.y != _position.y));
+    const auto dt = now - _last_frame;
+    const bool animating = _wheel ? _wheel->isSpinning() : _roller.IsActive() && !_roller.dragging;
+    if (!_needs_frame && !changed && (!animating || dt < 16)) return;
 
-    return static_cast<int>(_selector->getSelected()) + 2;
+    const InputEvent input{down ? (_touch_down ? InputEventType::kPointerMove : InputEventType::kPointerDown)
+                                : InputEventType::kPointerUp, now, position};
+    GestureEvent gestures[2]{};
+    const auto count = changed ? _gesture.ProcessPointer(input, gestures, std::size(gestures)) : 0;
+    _touch_down = down;
+    _position = position;
+    _last_frame = now;
+    _needs_frame = false;
+
+    _list.Clear();
+    Canvas canvas(_list, _screen);
+    if (_wheel) {
+        if (count && gestures[0].type == GestureType::kTap) _wheel->startSpin(SpinDirection::Random, now);
+        _wheel->record(canvas, now);
+    } else if (drawSelection(canvas, changed ? &input : nullptr, count ? &gestures[0] : nullptr,
+                             std::min(dt, uint32_t{40}))) {
+        if (_roller.IsActive() && !_roller.has_target) _count_index = centeredIndex(_roller);
+        _wheel = std::make_unique<WheelView>(_rasterizer, _caps, _count_index + 2);
+        _list.Clear();
+        _wheel->record(canvas, now);
+    }
+    _compositor.RenderFrame(_list);
 }
+
+bool LuckyWheelView::drawSelection(Canvas& canvas, const InputEvent* input, const GestureEvent* gesture,
+                                   uint32_t dt)
+{
+    constexpr int16_t WheelPanelHeight = 466;
+    constexpr int16_t RollerTop = 138;
+    constexpr int16_t ButtonTop = 343;
+    const auto top = (_caps.height - WheelPanelHeight) / 2;
+    const int left = (_caps.width - ControlWidth) / 2;
+    const Theme theme{.bg = Background, .gap = 0, .animate_widgets = true};
+    const StyleHooks styles{.draw_button = drawOk, .draw_roller = drawRoller};
+    _state.BeginFrame(++_frame);
+    auto& next = _hits[1 - _active_hits];
+    next.Clear();
+    const Rect layout{0, 0, _caps.width, int16_t(top + ButtonTop + ButtonHeight + PressOverflow)};
+    PageBuilder page({.canvas = &canvas, .viewport = layout, .state_store = &_state,
+                      .prev_hits = &_hits[_active_hits], .next_hits = &next, .input = input,
+                      .gesture = gesture, .dt_ms = dt, .theme = &theme, .styles = &styles});
+    page.ClearBackground();
+    centerText(canvas, 1, _caps.width / 2, top + 75, "Number of Options", LauncherTitleFont, White);
+
+    page.Spacer(top + RollerTop);
+    page.HStack({.gap = 0, .height = RollerHeight}, [&] {
+        page.Spacer(left);
+        page.Roller({.id = 2, .options = Options.data(), .option_count = Options.size(),
+                     .selected = Binding<int>::FromPointer(&_count_index), .state = &_roller,
+                     .visible_rows = 5, .item_height = RowHeight, .width = ControlWidth, .height = RollerHeight});
+    });
+
+    bool confirmed = false;
+    page.Spacer(ButtonTop - RollerTop - RollerHeight - PressOverflow);
+    page.HStack({.gap = 0, .height = ButtonHeight + 2 * PressOverflow}, [&] {
+        page.Spacer(left - PressOverflow);
+        confirmed = page.Button({.id = 3, .label = "OK", .width = ControlWidth + 2 * PressOverflow,
+                                 .height = ButtonHeight + 2 * PressOverflow}).clicked;
+    });
+    _active_hits = 1 - _active_hits;
+    return confirmed;
+}
+
+}  // namespace view

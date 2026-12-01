@@ -29,6 +29,5 @@ public:
 private:
     std::unique_ptr<input::KeyManager> _key_manager;
     std::unique_ptr<model::AlarmClock> _alarm_clock;
-    std::unique_ptr<view::AlarmListView> _list_view;
-    std::unique_ptr<view::AlarmAddView> _add_view;
+    std::unique_ptr<view::AlarmClockView> _view;
 };

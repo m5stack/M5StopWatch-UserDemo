@@ -4,13 +4,20 @@
  * SPDX-License-Identifier: MIT
  */
 #include "hal.h"
+#include "mooncake_display.h"
+#include "boot_logo/boot_logo.h"
+#include "display_probe/display_probe.h"
+#include "display_probe/tear_sync.h"
 #include "utils/settings/settings.h"
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <mooncake_log.h>
+#include <sdkconfig.h>
 #include <M5GFX.h>
 #include <lgfx/v1/panel/Panel_AMOLED.hpp>
-#include <smooth_ui_toolkit.hpp>
-#include <uitk/short_namespace.hpp>
+#include <algorithm>
 #include <memory>
+#include <new>
 
 static const std::string_view _tag = "HAL-Display";
 
@@ -67,11 +74,10 @@ public:
 class M5StopWatch : public M5GFX {
     lgfx::Bus_SPI _bus_instance;
     Panel_CO5300 _panel_instance;
+    bool _use_framebuffer;
 
 public:
-    M5StopWatch(void)
-    {
-    }
+    explicit M5StopWatch(bool use_framebuffer = true) : _use_framebuffer(use_framebuffer) {}
 
     // static constexpr int in_i2c_port                   = 0;  // I2C_NUM_0
 
@@ -102,8 +108,8 @@ public:
             auto cfg         = _panel_instance.config();
             cfg.pin_rst      = cfg_pin_rst;
             cfg.pin_cs       = cfg_pin_cs;
-            cfg.panel_width  = 468;
-            cfg.panel_height = 466;
+            cfg.panel_width  = display_probe::PanelWidth;
+            cfg.panel_height = display_probe::ScreenHeight;
             cfg.offset_x     = 6;
             cfg.offset_y     = 0;
 
@@ -122,7 +128,7 @@ public:
 
         if (!LGFX_Device::init_impl(use_reset, use_clear)) return false;
 
-        enableFrameBuffer(true);
+        if (_use_framebuffer) enableFrameBuffer(true);
 
         _panel_instance.setBrightness(128);
 
@@ -156,17 +162,101 @@ public:
     {
         _panel_instance.setBrightness(brightness);
     }
+
+    void setTearScanline(uint16_t scanline)
+    {
+        const uint8_t commands[] = {0x44, 2, static_cast<uint8_t>(scanline >> 8),
+                                   static_cast<uint8_t>(scanline), 0xff, 0xff};
+        _panel_instance.command_list(commands);
+    }
 };
 
 static std::unique_ptr<M5StopWatch> _display;
-static std::unique_ptr<LGFX_Sprite> _canvas;
+
+void Hal::runDisplayProbe()
+{
+    using namespace display_probe;
+    i2c_init();
+    pmic_init();
+    ioe_init();
+    delay(50);
+
+    auto device = std::unique_ptr<M5StopWatch>(new (std::nothrow) M5StopWatch(false));
+    if (!device || !device->init() || device->width() != PanelWidth || device->height() != ScreenHeight ||
+        device->getColorDepth() != lgfx::rgb565_2Byte) {
+        mclog::tagError(_tag, "display probe: CO5300 initialization failed");
+        return;
+    }
+
+    constexpr auto caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
+    constexpr size_t pixels_per_strip = PanelWidth * StripRows;
+    constexpr size_t bytes_per_strip = pixels_per_strip * sizeof(uint16_t);
+    const auto free_before = heap_caps_get_free_size(caps);
+    using Buffer = std::unique_ptr<uint16_t, decltype(&heap_caps_free)>;
+    const auto allocate = [] {
+        return Buffer(static_cast<uint16_t*>(heap_caps_aligned_calloc(32, pixels_per_strip, sizeof(uint16_t), caps)),
+                      heap_caps_free);
+    };
+    auto first = allocate();
+    auto second = allocate();
+    if (!first || !second) {
+        mclog::tagError(_tag, "display probe: cannot allocate 2 x {} internal DMA bytes (free before: {})",
+                       bytes_per_strip, free_before);
+        return;
+    }
+    mclog::tagInfo(_tag, "display probe: 2 x {} internal DMA bytes, free {} -> {}",
+                   bytes_per_strip, free_before, heap_caps_get_free_size(caps));
+
+    constexpr uint16_t probe_scanline = 380;
+    TearSync tear_sync(cfg_pin_te);
+    const auto te_status = tear_sync.Attach();
+    if (te_status == ESP_OK) {
+        device->setTearScanline(probe_scanline);
+        delay(34);
+        mclog::tagInfo(_tag, "display probe: TE on GPIO{}, scanline {}", static_cast<int>(cfg_pin_te), probe_scanline);
+    } else {
+        mclog::tagWarn(_tag, "display probe: cannot attach TE interrupt: {}", esp_err_to_name(te_status));
+    }
+
+    const RoundScreenMask mask(PanelWidth);
+    DmaStripBackend backend(*device, mask, first.get(), second.get(), te_status == ESP_OK ? &tear_sync : nullptr);
+    const auto format = backend.Caps().format;
+    auto probe = std::unique_ptr<DisplayProbe>(new (std::nothrow) DisplayProbe(
+        backend, []() -> uint64_t { return esp_timer_get_time(); },
+        {first.get(), PanelWidth, StripRows, PanelWidth, format},
+        {second.get(), PanelWidth, StripRows, PanelWidth, format}));
+    if (!probe) {
+        mclog::tagError(_tag, "display probe: cannot allocate compositor state");
+        return;
+    }
+#ifdef CONFIG_STOPWATCH_INPUT_PROBE
+    touchpad_init();
+    imu_init();
+    input_sampler_init();
+    auto last_input_log = millis();
+    int last_fingers = 0;
+#endif
+    while (probe->Update() && !backend.Failed()) {
+        backend.ReleaseCompletedFrame();
+        tear_sync.Report();
+#ifdef CONFIG_STOPWATCH_INPUT_PROBE
+        updateImuData();
+        const auto fingers = getTouchPoint().num;
+        const auto now = millis();
+        if (fingers != last_fingers || now - last_input_log >= 200) {
+            report_input_probe();
+            last_fingers = fingers;
+            last_input_log = now;
+        }
+#endif
+        feedTheDog();
+    }
+    mclog::tagError(_tag, "display probe stopped: rendering or DMA window validation failed");
+}
 
 void Hal::display_init()
 {
     mclog::tagInfo(_tag, "display init");
-
-    // The AMOLED itself is the primary visible power indication. Keep the
-    // separate PMIC power LED dark whenever the display is about to be used.
     setPowerLed(false);
 
     _display = std::make_unique<M5StopWatch>();
@@ -174,14 +264,6 @@ void Hal::display_init()
         mclog::tagError(_tag, "display init failed");
         _display.reset();
     }
-
-    // mclog::tagInfo(_tag, "create full screen canvas");
-    // _canvas = std::make_unique<LGFX_Sprite>(_display.get());
-    // _canvas->setPsram(true);
-    // if (!_canvas->createSprite(_display->width(), _display->height())) {
-    //     mclog::tagError(_tag, "canvas init failed");
-    //     _canvas.reset();
-    // }
 
     // Load brightness from settings
     auto brightness = getBackLightBrightness(true);
@@ -193,31 +275,27 @@ LGFX_Device &Hal::getDisplay()
     return *_display;
 }
 
-LGFX_Sprite &Hal::getCanvas()
+void Hal::beginDisplayFrame()
 {
-    return *_canvas;
+    _display->waitDisplay();
+    _display->startWrite();
 }
 
-void Hal::updateCanvas()
+void Hal::presentDisplayFrame()
 {
-    _canvas->pushSprite(0, 0);
+    _display->endWrite();
+    _display->display();
 }
 
 void Hal::setBackLightBrightness(int brightness, bool saveToSettings)
 {
-    _bl_brightness = uitk::clamp(brightness, 0, 100);
+    const auto previous = _bl_brightness;
+    _bl_brightness = std::clamp(brightness, 0, 100);
+    if (previous == 0 && _bl_brightness > 0) setPowerLed(false);
 
-    int set_target = uitk::map_range(_bl_brightness, 0, 100, 0, 255);
-
-    // Never illuminate the redundant power LED while the AMOLED is on. Turn
-    // it back on only when brightness is explicitly set to zero.
-    if (_bl_brightness > 0) {
-        setPowerLed(false);
-    }
+    const int set_target = _bl_brightness * 255 / 100;
     _display->setBrightness(set_target);
-    if (_bl_brightness == 0) {
-        setPowerLed(true);
-    }
+    if (previous > 0 && _bl_brightness == 0) setPowerLed(true);
 
     if (saveToSettings) {
         Settings settings(std::string(Hal::SettingsNs), true);
@@ -231,196 +309,19 @@ int Hal::getBackLightBrightness(bool loadFromSettings)
     if (loadFromSettings) {
         Settings settings(std::string(Hal::SettingsNs), false);
         _bl_brightness = settings.GetInt("bl_lev", 80);
-        _bl_brightness = uitk::clamp(_bl_brightness, 10, 100);
+        _bl_brightness = std::clamp(_bl_brightness, 10, 100);
         mclog::tagInfo(_tag, "brightness loaded from settings: {}", _bl_brightness);
     }
     return _bl_brightness;
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                  Touchpad                                  */
-/* -------------------------------------------------------------------------- */
-#include "drivers/cst820/cst820.h"
-
-static std::unique_ptr<Cst820> _cst820;
-
-void Hal::touchpad_init()
+void Hal::showBootLogo()
 {
-    mclog::tagInfo(_tag, "touchpad init");
-
-    ioe_tp_reset();
-
-    _cst820 = std::make_unique<Cst820>();
-    if (!_cst820->begin(i2c_bus_get_internal_bus_handle(_i2c_bus))) {
-        mclog::tagError(_tag, "touchpad init failed");
-        _cst820.reset();
-    }
-}
-
-Hal::TouchPoint Hal::getTouchPoint()
-{
-    Hal::TouchPoint point;
-    if (_cst820 && _cst820->read()) {
-        point.num = _cst820->getFingerNum();
-        if (point.num > 0) {
-            point.x = _cst820->getX();
-            point.y = _cst820->getY();
-        }
-    }
-    return point;
-}
-
-/* -------------------------------------------------------------------------- */
-/*                                    Lvgl                                    */
-/* -------------------------------------------------------------------------- */
-// https://github.com/m5stack/lv_m5_emulator/blob/main/src/utility/lvgl_port_m5stack.cpp
-#include <cstdlib>  // for aligned_alloc
-#include <cstring>  // for memset
-#include <lvgl.h>
-#include <atomic>
-
-static SemaphoreHandle_t xGuiSemaphore;
-static std::atomic<bool> _lvgl_update_enabled = false;
-
-#define LV_BUFFER_LINE 120
-
-static void lvgl_tick_timer(void *arg)
-{
-    (void)arg;
-    lv_tick_inc(10);
-}
-
-static void lvgl_rtos_task(void *pvParameter)
-{
-    (void)pvParameter;
-    while (1) {
-        if (_lvgl_update_enabled && pdTRUE == xSemaphoreTake(xGuiSemaphore, portMAX_DELAY)) {
-            // Recheck after taking the mutex. stopLvglUpdate() may have been
-            // called while this task was waiting for an in-flight UI update.
-            if (_lvgl_update_enabled) {
-                lv_timer_handler();
-            }
-            xSemaphoreGive(xGuiSemaphore);
-        }
-        vTaskDelay(pdMS_TO_TICKS(2));
-    }
-}
-
-static void lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
-{
-    M5GFX &gfx = *(M5GFX *)lv_display_get_driver_data(disp);
-
-    uint32_t w      = (area->x2 - area->x1 + 1);
-    uint32_t h      = (area->y2 - area->y1 + 1);
-    uint32_t pixels = w * h;
-
-    gfx.startWrite();
-    gfx.setAddrWindow(area->x1, area->y1, w, h);
-
-    // Critical fix: Use safe pixel writing method to avoid M5GFX SIMD optimizations
-    // Break large transfers into small chunks to avoid problematic copy_rgb_fast function
-    const uint32_t SAFE_CHUNK_SIZE = 8192;  // 8K pixels per chunk, suitable for small buffer settings
-
-    if (pixels > SAFE_CHUNK_SIZE) {
-        // Chunked transmission for large data
-        const lgfx::rgb565_t *src = (const lgfx::rgb565_t *)px_map;
-        uint32_t remaining        = pixels;
-        uint32_t offset           = 0;
-
-        while (remaining > 0) {
-            uint32_t chunk_size = (remaining > SAFE_CHUNK_SIZE) ? SAFE_CHUNK_SIZE : remaining;
-            gfx.writePixels(src + offset, chunk_size);
-            offset += chunk_size;
-            remaining -= chunk_size;
-        }
+    const auto started = millis();
+    if (boot_logo::Show(*this, common::FirmwareVersion.data())) {
+        mclog::tagInfo(_tag, "boot logo presented in {} ms", millis() - started);
     } else {
-        // Direct transmission for small data
-        gfx.writePixels((lgfx::rgb565_t *)px_map, pixels);
+        mclog::tagError(_tag, "boot logo rendering failed");
     }
-
-    gfx.endWrite();
-
-    lv_display_flush_ready(disp);
-}
-
-static void lvgl_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
-{
-    M5GFX &gfx = *(M5GFX *)lv_indev_get_driver_data(indev);
-
-    auto tp = GetHAL().getTouchPoint();
-    if (tp.num == 0) {
-        data->state = LV_INDEV_STATE_REL;
-    } else {
-        data->state   = LV_INDEV_STATE_PR;
-        data->point.x = tp.x;
-        data->point.y = tp.y;
-    }
-}
-
-void Hal::lvgl_init()
-{
-    mclog::tagInfo(_tag, "lvgl init");
-
-    lv_init();
-
-    static lv_display_t *disp = lv_display_create(_display->width(), _display->height());
-    if (disp == NULL) {
-        printf("lv_display_create failed\n");
-        return;
-    }
-
-    lv_display_set_driver_data(disp, _display.get());
-    lv_display_set_flush_cb(disp, lvgl_flush_cb);
-
-    static uint8_t *buf1 = (uint8_t *)heap_caps_malloc(_display->width() * LV_BUFFER_LINE, MALLOC_CAP_SPIRAM);
-    static uint8_t *buf2 = (uint8_t *)heap_caps_malloc(_display->width() * LV_BUFFER_LINE, MALLOC_CAP_SPIRAM);
-    lv_display_set_buffers(disp, (void *)buf1, (void *)buf2, _display->width() * LV_BUFFER_LINE,
-                           LV_DISPLAY_RENDER_MODE_PARTIAL);
-
-    lvTouchpad = lv_indev_create();
-    LV_ASSERT_MALLOC(lvTouchpad);
-    if (lvTouchpad == NULL) {
-        printf("lv_indev_create failed\n");
-        return;
-    }
-    lv_indev_set_driver_data(lvTouchpad, _display.get());
-    lv_indev_set_type(lvTouchpad, LV_INDEV_TYPE_POINTER);
-    lv_indev_set_read_cb(lvTouchpad, lvgl_read_cb);
-    lv_indev_set_display(lvTouchpad, disp);
-
-    xGuiSemaphore                                     = xSemaphoreCreateMutex();
-    const esp_timer_create_args_t periodic_timer_args = {.callback = &lvgl_tick_timer, .name = "lvgl_tick_timer"};
-    esp_timer_handle_t periodic_timer;
-    ESP_ERROR_CHECK(esp_timer_create(&periodic_timer_args, &periodic_timer));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(periodic_timer, 10 * 1000));
-    xTaskCreate(lvgl_rtos_task, "lvgl_rtos_task", 4096 * 4, NULL, 1, NULL);
-
-    startLvglUpdate();
-
-    {
-        LvglLockGuard lock;
-        uitk::lvgl_cpp::ScreenActive screen;
-        screen.setBgColor(lv_color_black());
-        GetHAL().bootLogo = std::make_unique<BootLogo>();
-    }
-}
-
-bool Hal::lvglLock()
-{
-    return xSemaphoreTake(xGuiSemaphore, portMAX_DELAY) == pdTRUE ? true : false;
-}
-
-void Hal::lvglUnlock()
-{
-    xSemaphoreGive(xGuiSemaphore);
-}
-
-void Hal::startLvglUpdate()
-{
-    _lvgl_update_enabled = true;
-}
-
-void Hal::stopLvglUpdate()
-{
-    _lvgl_update_enabled = false;
+    getDisplay().setAutoDisplay(false);
 }

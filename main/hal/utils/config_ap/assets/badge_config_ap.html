@@ -1,6 +1,5 @@
 <!doctype html>
 <html lang="en">
-
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -18,9 +17,7 @@
       --surface: rgba(250, 252, 255, 0.9);
     }
 
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     body {
       margin: 0;
@@ -341,7 +338,6 @@
     }
   </style>
 </head>
-
 <body>
   <main class="card">
     <h1>Badge Manager</h1>
@@ -616,7 +612,6 @@
           method: 'POST',
           headers: {
             'Content-Type': 'image/jpeg',
-            'X-File-Name': `slot-${slot + 1}.jpg`,
           },
           body: blob,
         });
@@ -760,5 +755,4 @@
     });
   </script>
 </body>
-
 </html>

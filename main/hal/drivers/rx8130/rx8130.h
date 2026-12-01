@@ -9,7 +9,7 @@
 
 class RX8130_Class {
 public:
-    RX8130_Class() {};
+    RX8130_Class(){};
 
     bool begin(i2c_bus_handle_t bus_handle, uint8_t i2c_addr = 0x32);
 

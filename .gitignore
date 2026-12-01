@@ -63,3 +63,4 @@ obj/
 
 sdkconfig
 sdkconfig.old
+sdkconfig.m5stack-stopwatch

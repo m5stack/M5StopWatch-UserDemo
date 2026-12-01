@@ -4,18 +4,17 @@
  * SPDX-License-Identifier: MIT
  */
 #include "app_imu.h"
+#include <icon_imu.h>
 #include <hal/hal.h>
 #include <mooncake.h>
 #include <mooncake_log.h>
-#include <assets/assets.h>
-#include <smooth_lvgl.hpp>
 #include <algorithm>
 #include <cmath>
 
 AppImu::AppImu()
 {
     setAppInfo().name = "IMU";
-    setAppInfo().icon = (void*)&icon_imu;
+    setAppInfo().icon = const_cast<mcui::render::SurfaceView*>(&stopwatch_assets::icon_imu);
 }
 
 void AppImu::onCreate()
@@ -29,15 +28,11 @@ void AppImu::onOpen()
 
     _key_manager = std::make_unique<input::KeyManager>();
 
-    LvglLockGuard lock;
 
     _yaw           = 0.0f;
     _yaw_last_tick = GetHAL().millis();
 
     _view = std::make_unique<view::ImuView>();
-    _view->init(lv_screen_active());
-    _view->setBallOffset(0.0f, 0.0f);
-    _view->setBallSize(0.0f);
     _view->setOrbitBallAngle(_yaw);
 }
 
@@ -47,8 +42,6 @@ void AppImu::onRunning()
         close();
         return;
     }
-
-    LvglLockGuard lock;
 
     if (_view) {
         GetHAL().updateImuData();
@@ -83,8 +76,6 @@ void AppImu::onClose()
     mclog::tagInfo(getAppInfo().name, "on close");
 
     _key_manager.reset();
-
-    LvglLockGuard lock;
 
     _view.reset();
     _yaw           = 0.0f;

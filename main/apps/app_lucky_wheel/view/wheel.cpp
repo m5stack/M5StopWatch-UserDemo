@@ -4,56 +4,68 @@
  * SPDX-License-Identifier: MIT
  */
 #include "view.h"
-#include <assets/assets.h>
-#include <hal/hal.h>
+#include "wheel_pointer_shape.h"
+#include <LauncherTitleFont.h>
 #include <algorithm>
-#include <core/easing/ease.hpp>
-#include <core/color/color.hpp>
 #include <cmath>
-#include <string>
-#include <tools/random/random.hpp>
+#include <cstdio>
+#include <mooncake_log.h>
+#include <mooncake_ui/render/std_allocator.h>
+#include <numbers>
+#include <apps/common/random.h>
+#if defined(ESP_PLATFORM)
+#include <esp_heap_caps.h>
+#endif
 
-using namespace view;
-using namespace uitk;
-using namespace uitk::lvgl_cpp;
-
+namespace view {
 namespace {
 
-void wheel_draw_event_cb(lv_event_t* e);
-
-constexpr int _panel_size                 = 466;
-constexpr int _panel_center               = _panel_size / 2;
-constexpr int _wheel_outer_radius         = 340;
-constexpr int _wheel_width                = _wheel_outer_radius * 2;
-constexpr int _pointer_anchor_up          = 47;
-constexpr uint32_t _spin_min_duration_ms  = 2400;
-constexpr uint32_t _spin_max_duration_ms  = 3600;
-constexpr int _spin_min_turns             = 4;
-constexpr int _spin_max_turns             = 7;
-constexpr float _sector_edge_safe_ratio   = 0.22f;
-constexpr float _sector_edge_safe_max_deg = 8.0f;
-constexpr int _label_radius               = 200;
-constexpr int _label_width                = 180;
-constexpr int _label_height               = 40;
-constexpr uint32_t _bg_color              = 0x202020;
-constexpr uint32_t _label_fg              = 0x4C4C4C;
-
-constexpr std::array<uint32_t, 5> _sector_colors = {
-    0x4AD78C, 0x7AC4F5, 0xF4CA63, 0xD194EA, 0xFF77A0,
+using namespace mcui::render;
+constexpr float RadiansPerDegree = std::numbers::pi_v<float> / 180.0f;
+constexpr int SectorReach = 520;  // Covers the viewport even midway between two vertices 90° apart.
+constexpr int LabelTop = 180;
+constexpr size_t PointerScratchWords = 1024;
+constexpr int SpinMinimumMs = 2400;
+constexpr int SpinMaximumMs = 3600;
+constexpr int SpinMinimumTurns = 4;
+constexpr int SpinMaximumTurns = 7;
+constexpr float SectorEdgeSafeRatio = 0.22f;
+constexpr float SectorEdgeSafeMax = 8.0f;
+constexpr auto Background = Color::FromHex(0x202020);
+constexpr std::array SectorColors{
+    Color::FromHex(0x4ad78c), Color::FromHex(0x7ac4f5), Color::FromHex(0xf4ca63),
+    Color::FromHex(0xd194ea), Color::FromHex(0xff77a0),
 };
+constexpr PathVerb SectorVerbs[]{PathVerb::kMoveTo, PathVerb::kLineTo, PathVerb::kLineTo,
+                                  PathVerb::kLineTo, PathVerb::kClose};
+
+#if defined(ESP_PLATFORM)
+class WheelAllocator final : public IAllocator {
+public:
+    void* Allocate(const AllocRequest& request) override
+    {
+        const size_t alignment = std::max(request.alignment, sizeof(void*));
+        return heap_caps_aligned_alloc(alignment, request.bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+
+    void Deallocate(void* ptr, const AllocRequest&) override { heap_caps_free(ptr); }
+};
+#else
+using WheelAllocator = StdHeapAllocator;
+#endif
 
 std::vector<int> build_color_order(int optionCount)
 {
     std::vector<int> order;
     order.reserve(optionCount);
 
-    std::array<int, _sector_colors.size()> usage = {};
+    std::array<int, SectorColors.size()> usage = {};
 
     for (int i = 0; i < optionCount; ++i) {
         int best_index = 0;
         int best_score = -1000000;
 
-        for (int color_index = 0; color_index < static_cast<int>(_sector_colors.size()); ++color_index) {
+        for (int color_index = 0; color_index < static_cast<int>(SectorColors.size()); ++color_index) {
             if (!order.empty() && order.back() == color_index) {
                 continue;
             }
@@ -68,7 +80,7 @@ std::vector<int> build_color_order(int optionCount)
                 int prev              = order.back();
                 int circular_distance = std::abs(color_index - prev);
                 circular_distance =
-                    std::min(circular_distance, static_cast<int>(_sector_colors.size()) - circular_distance);
+                    std::min(circular_distance, static_cast<int>(SectorColors.size()) - circular_distance);
                 score += circular_distance * 10;
             }
 
@@ -108,182 +120,134 @@ float compute_signed_spin_target(float current_deg, float target_deg, int full_t
     return current_deg - static_cast<float>(full_turns * 360) - delta;
 }
 
+PointF sectorEdge(Point center, float degrees)
+{
+    const auto angle = degrees * RadiansPerDegree;
+    return {center.x + SectorReach * std::cos(angle), center.y + SectorReach * std::sin(angle)};
+}
+
+Matrix2D rotateAbout(Point center, float degrees, float x, float y)
+{
+    return Matrix2D::Multiply(Matrix2D::Translate(center.x, center.y),
+                              Matrix2D::Multiply(Matrix2D::Rotate(degrees * RadiansPerDegree),
+                                                 Matrix2D::Translate(x, y)));
+}
+
+Color labelColor(Color color)
+{
+    constexpr int Shadow = 0x4c;
+    return Color::FromRgb(std::abs(color.r - Shadow), std::abs(color.g - Shadow), std::abs(color.b - Shadow));
+}
+
 }  // namespace
 
-void WheelView::init(lv_obj_t* parent, int optionCount)
+WheelView::WheelView(SoftwareRasterizer& rasterizer, const DisplayCaps& caps, int options)
+    : _screen{0, 0, caps.width, caps.height}, _center{int16_t(caps.width / 2), int16_t(caps.height / 2)},
+      _options(std::clamp(options, 2, 18)), _sectors(_options), _vector_scratch(8192)
 {
-    _option_count = std::max(2, optionCount);
+    static_assert(LauncherTitleFont.line_height == LabelHeight);
+    const auto order = build_color_order(_options);
+    DrawCmd label_command;
+    DisplayList label_list(&label_command, 1);
+    const Rect label_bounds{0, 0, LabelWidth, LabelHeight};
+    for (int i = 0; i < _options; ++i) {
+        auto& sector = _sectors[i];
+        const int start = 270 + 360 * i / _options;
+        const int end = 270 + 360 * (i + 1) / _options;
+        sector.color = SectorColors[order[i]];
+        sector.points = {PointF{float(_center.x), float(_center.y)}, sectorEdge(_center, start),
+                         sectorEdge(_center, (start + end) * 0.5f), sectorEdge(_center, end)};
+        const int label_degrees = 180 + 360 * (2 * i + 1) / (2 * _options);
+        sector.label_transform = rotateAbout(_center, label_degrees, -LabelWidth / 2, LabelTop);
 
-    _panel = std::make_unique<Container>(parent);
-    _panel->align(LV_ALIGN_CENTER, 0, 0);
-    _panel->setSize(_panel_size, _panel_size);
-    _panel->setRadius(0);
-    _panel->setBorderWidth(0);
-    _panel->setPaddingAll(0);
-    _panel->setBgColor(lv_color_hex(_bg_color));
-    _panel->setBgOpa(LV_OPA_COVER);
-    _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-
-    _wheel_obj = std::make_unique<Container>(_panel->get());
-    _wheel_obj->align(LV_ALIGN_CENTER, 0, 0);
-    _wheel_obj->setSize(_panel_size, _panel_size);
-    _wheel_obj->setRadius(0);
-    _wheel_obj->setBorderWidth(0);
-    _wheel_obj->setPaddingAll(0);
-    _wheel_obj->setBgOpa(LV_OPA_TRANSP);
-    _wheel_obj->removeFlag(LV_OBJ_FLAG_CLICKABLE);
-    _wheel_obj->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(_wheel_obj->get(), wheel_draw_event_cb, LV_EVENT_ALL, this);
-    lv_obj_refresh_ext_draw_size(_wheel_obj->get());
-
-    _sector_labels.clear();
-    _sector_labels.reserve(_option_count);
-    const auto color_order = build_color_order(_option_count);
-
-    for (int i = 0; i < _option_count; ++i) {
-        auto label = std::make_unique<Label>(_panel->get());
-        label->setSize(_label_width, _label_height);
-        label->align(LV_ALIGN_CENTER, 0, _label_radius);
-        label->setText(std::to_string(i + 1));
-        label->setTextFont(&MontserratSemiBold26);
-        label->setTextAlign(LV_TEXT_ALIGN_CENTER);
-
-        uint32_t sector_color = _sector_colors[color_order[i]];
-        label->setTextColor(lv_color_hex(uitk::color::blend_in_difference(sector_color, _label_fg).toHex()));
-        label->setTransformPivot(_label_width / 2, -_label_radius + _label_height / 2);
-
-        int center_deg = 270 + (360 * (2 * i + 1)) / (2 * _option_count);
-        label->setRotation((center_deg - 90) * 10);
-        label->moveForeground();
-        _sector_labels.push_back(std::move(label));
+        char number[12];
+        std::snprintf(number, sizeof(number), "%d", i + 1);
+        const auto size = LauncherTitleFont.MeasureText(number, sizeof(number));
+        label_list.Clear();
+        Canvas label(label_list, label_bounds);
+        label.Text(1, {int16_t((LabelWidth - size.width) / 2), 0}, number, LauncherTitleFont,
+                   Color::FromHex(0xffffff));
+        RenderToSurface(rasterizer, Surface::FromAlpha8(sector.label.data(), LabelWidth, LabelHeight, LabelWidth),
+                        label_list);
     }
 
-    _pointer_image = std::make_unique<Image>(_panel->get());
-    _pointer_image->setSrc(&lucky_wheel_pointer);
-    const int pointer_pivot_x = lucky_wheel_pointer.header.w / 2;
-    const int pointer_pivot_y = lucky_wheel_pointer.header.h - _pointer_anchor_up;
-    _pointer_image->setPos(_panel_center - pointer_pivot_x, _panel_center - pointer_pivot_y);
-    _pointer_image->setPivot(pointer_pivot_x, pointer_pivot_y);
-    _pointer_image->setRotation(0);
-    _pointer_image->moveForeground();
-
-    _panel->onClick().connect([this]() { startSpin(SpinDirection::Random); });
-}
-
-void WheelView::update()
-{
-    if (!_is_spinning) {
+    rasterizer.SetVectorScratch({_vector_scratch.data(), _vector_scratch.size() * sizeof(_vector_scratch[0])});
+    static WheelAllocator allocator;
+    if (_face.Create(allocator, caps.width, caps.height, caps.format) != RenderStatus::kOk) return;
+    std::vector<DrawCmd> commands(1 + 2 * _options);
+    DisplayList list(commands.data(), commands.size());
+    Canvas canvas(list, _screen);
+    recordFace(canvas);
+    if (_face.RenderTo(rasterizer, list) != RenderStatus::kOk) {
+        _face.Destroy();
+        mclog::tagWarn("LuckyWheel", "static face render failed, using live draw");
         return;
     }
-
-    uint32_t now     = GetHAL().millis();
-    uint32_t elapsed = now - _spin_start_ms;
-    float t = _spin_duration_ms == 0 ? 1.0f : static_cast<float>(elapsed) / static_cast<float>(_spin_duration_ms);
-    if (t >= 1.0f) {
-        applyPointerRotation(_spin_target_deg);
-        _is_spinning = false;
-        return;
-    }
-
-    float eased   = ease::ease_out_cubic(std::clamp(t, 0.0f, 1.0f));
-    float degrees = _spin_start_deg + (_spin_target_deg - _spin_start_deg) * eased;
-    applyPointerRotation(degrees);
+    std::vector<uint32_t> pointer_scratch(PointerScratchWords);
+    _vector_scratch.swap(pointer_scratch);
+    rasterizer.SetVectorScratch({_vector_scratch.data(), _vector_scratch.size() * sizeof(_vector_scratch[0])});
+    std::vector<Sector>().swap(_sectors);
 }
 
-bool WheelView::startSpin(SpinDirection direction)
+void WheelView::recordFace(Canvas& canvas) const
 {
-    if (_is_spinning || _pointer_image == nullptr || _option_count < 2) {
-        return false;
+    canvas.FillRect(1, _screen, Background);
+    for (int i = 0; i < _options; ++i) {
+        const auto& sector = _sectors[i];
+        canvas.FillPath(2 + i, {SectorVerbs, sector.points.data(), std::size(SectorVerbs), uint16_t(sector.points.size())},
+                        Paint::Solid(sector.color));
+    }
+    for (int i = 0; i < _options; ++i) {
+        const auto& sector = _sectors[i];
+        const auto label = SurfaceView::FromAlpha8(sector.label.data(), LabelWidth, LabelHeight, LabelWidth);
+        canvas.AlphaMaskTransform(20 + i, label, sector.label_transform, labelColor(sector.color));
+    }
+}
+
+void WheelView::record(Canvas& canvas, uint32_t now)
+{
+    if (_spinning) {
+        const auto elapsed = now - _spin_started_at;
+        if (elapsed >= _spin_duration) {
+            _rotation = normalize_degrees(_spin_target);
+            _spinning = false;
+        } else {
+            const float t = float(elapsed) / _spin_duration;
+            const float progress = 1 - std::pow(1 - t, 3);
+            _rotation = std::lerp(_spin_start, _spin_target, progress);
+        }
     }
 
-    auto& random = Random::getInstance();
+    if (_face.Valid()) {
+        canvas.BlitSurface(1, _face.View(), {0, 0}, _face.Version());
+    } else {
+        recordFace(canvas);
+    }
+    const float angle = std::round(normalize_degrees(_rotation) * 10.0f) * 0.1f;
+    recordWheelPointerShape(canvas, _center, rotateAbout(_center, angle, 0, 0));
+}
+
+bool WheelView::startSpin(SpinDirection direction, uint32_t now)
+{
+    if (_spinning) return false;
+    auto& random = app::Random::instance();
     if (direction == SpinDirection::Random) {
-        direction = random.getInt(0, 1) == 0 ? SpinDirection::Counterclockwise : SpinDirection::Clockwise;
+        direction = random.integer(0, 1) == 0 ? SpinDirection::Counterclockwise : SpinDirection::Clockwise;
     }
+    const int sector = random.integer(0, _options - 1);
+    const int turns = random.integer(SpinMinimumTurns, SpinMaximumTurns);
+    const float width = 360.0f / _options;
+    const float center = width * (sector + 0.5f);
+    const float safe = std::min(SectorEdgeSafeMax, width * SectorEdgeSafeRatio);
+    const float half_range = width * 0.5f - safe;
+    const float offset = random.real(-half_range, half_range);
 
-    int target_sector      = random.getInt(0, _option_count - 1);
-    int full_turns         = random.getInt(_spin_min_turns, _spin_max_turns);
-    float sector_width_deg = 360.0f / static_cast<float>(_option_count);
-    float sector_center_deg =
-        360.0f * static_cast<float>(2 * target_sector + 1) / static_cast<float>(2 * _option_count);
-    float edge_safe_deg         = std::min(_sector_edge_safe_max_deg, sector_width_deg * _sector_edge_safe_ratio);
-    float half_random_range_deg = std::max(0.0f, sector_width_deg * 0.5f - edge_safe_deg);
-    float sector_offset_deg     = random.getFloat(-half_random_range_deg, half_random_range_deg);
-
-    _spin_start_deg = _pointer_rotation_deg;
-    _spin_target_deg =
-        compute_signed_spin_target(_spin_start_deg, sector_center_deg + sector_offset_deg, full_turns, direction);
-    _spin_start_ms    = GetHAL().millis();
-    _spin_duration_ms = static_cast<uint32_t>(
-        random.getInt(static_cast<int>(_spin_min_duration_ms), static_cast<int>(_spin_max_duration_ms)));
-    _is_spinning = true;
+    _spin_start = _rotation;
+    _spin_target = compute_signed_spin_target(_spin_start, center + offset, turns, direction);
+    _spin_started_at = now;
+    _spin_duration = random.integer(SpinMinimumMs, SpinMaximumMs);
+    _spinning = true;
     return true;
 }
 
-void WheelView::applyPointerRotation(float degrees)
-{
-    _pointer_rotation_deg = degrees;
-    if (_pointer_image == nullptr) {
-        return;
-    }
-
-    _pointer_image->setRotation(static_cast<int32_t>(std::lround(normalize_degrees(degrees) * 10.0f)));
-}
-
-namespace {
-
-void wheel_draw_event_cb(lv_event_t* e)
-{
-    auto* view = static_cast<WheelView*>(lv_event_get_user_data(e));
-    if (view == nullptr) {
-        return;
-    }
-
-    lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_REFR_EXT_DRAW_SIZE) {
-        lv_event_set_ext_draw_size(e, _wheel_outer_radius);
-        return;
-    }
-
-    if (code == LV_EVENT_COVER_CHECK) {
-        lv_event_set_cover_res(e, LV_COVER_RES_COVER);
-        return;
-    }
-
-    if (code != LV_EVENT_DRAW_MAIN_BEGIN) {
-        return;
-    }
-
-    lv_obj_t* obj     = lv_event_get_target_obj(e);
-    lv_layer_t* layer = lv_event_get_layer(e);
-    lv_area_t coords;
-    lv_obj_get_coords(obj, &coords);
-
-    lv_point_t center = {
-        static_cast<lv_coord_t>(coords.x1 + lv_obj_get_width(obj) / 2),
-        static_cast<lv_coord_t>(coords.y1 + lv_obj_get_height(obj) / 2),
-    };
-
-    lv_draw_arc_dsc_t draw_dsc;
-    lv_draw_arc_dsc_init(&draw_dsc);
-    draw_dsc.opa     = LV_OPA_COVER;
-    draw_dsc.center  = center;
-    draw_dsc.radius  = _wheel_outer_radius;
-    draw_dsc.width   = _wheel_width;
-    draw_dsc.rounded = 0;
-
-    const int option_count = view->optionCount();
-    const auto color_order = build_color_order(option_count);
-
-    for (int i = 0; i < option_count; ++i) {
-        int start_deg         = 270 + (360 * i) / option_count;
-        int end_deg           = 270 + (360 * (i + 1)) / option_count;
-        uint32_t sector_color = _sector_colors[color_order[i]];
-        draw_dsc.color        = lv_color_hex(sector_color);
-        draw_dsc.start_angle  = start_deg;
-        draw_dsc.end_angle    = end_deg;
-        lv_draw_arc(layer, &draw_dsc);
-    }
-}
-
-}  // namespace
+}  // namespace view

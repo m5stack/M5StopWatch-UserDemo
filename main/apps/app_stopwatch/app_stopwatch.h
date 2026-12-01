@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 #pragma once
-#include "view/view.h"
+#include "view/stopwatch_view.h"
 #include <apps/common/key_manager/key_manager.h>
 #include <mooncake.h>
 #include <memory>

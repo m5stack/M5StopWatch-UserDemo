@@ -4,65 +4,86 @@
  * SPDX-License-Identifier: MIT
  */
 #pragma once
-#include <apps/common/arc_top_clock/arc_top_clock.h>
+
+#include <hal/wifi_status.h>
+#include "launcher_motion.h"
+#include "launcher_scene.h"
+
 #include <apps/common/key_manager/key_manager.h>
 #include <mooncake.h>
-#include <smooth_ui_toolkit.hpp>
-#include <uitk/short_namespace.hpp>
-#include <smooth_lvgl.hpp>
-#include <functional>
-#include <vector>
+#include <mooncake_ui/render/compositor.h>
+#include <mooncake_ui/render/software_rasterizer.h>
+#include <cstdint>
+#include <cstdlib>
 #include <memory>
+#include <vector>
+#ifdef STOPWATCH_LAUNCHER_PROFILE
+#include "launcher_profile.h"
+#endif
 
 namespace view {
 
-/**
- * @brief
- *
- */
 class LauncherView {
 public:
-    ~LauncherView();
+    LauncherView(std::vector<mooncake::AppProps_t> apps, int lastAppId, bool firstOpen);
 
-    enum State_t {
-        STATE_STARTUP,
-        STATE_NORMAL,
-    };
-
-    std::function<void(int appID)> onAppClicked;
-
-    void init(std::vector<mooncake::AppProps_t> appPorps);
-    void update();
+    // Returns the selected app ID when a tap opens an app.
+    int update();
 
 private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
-    std::vector<std::unique_ptr<uitk::lvgl_cpp::Container>> _icon_panels;
-    std::vector<std::unique_ptr<uitk::lvgl_cpp::Image>> _icon_images;
-    std::vector<std::unique_ptr<uitk::lvgl_cpp::Container>> _lr_indicator_panels;
-    std::vector<std::unique_ptr<uitk::lvgl_cpp::Image>> _lr_indicators_images;
-    std::unique_ptr<view::ArcTopClock> _clock;
-    std::unique_ptr<input::KeyManager> _key_manager;
+    enum class Gesture { None, Undecided, Carousel, StatusBar, Ignored };
 
-    int _clicked_app_id = -1;
-    State_t _state      = STATE_STARTUP;
+    std::vector<mooncake::AppProps_t> _apps;
+    input::KeyManager _keys;
+    int _page = 0;
+    LauncherMotion _carousel;
+    mcui::core::SpringState _status_y;
 
-    void scroll_to_nearby_icon(int direction);
-    void handle_state_startup();
-    void handle_state_normal();
-    void handle_scroll_in_loop();
+    Gesture _gesture   = Gesture::None;
+    int _down_x        = 0;
+    int _down_y        = 0;
+    int _touch_x       = 0;
+    int _touch_y       = 0;
+    uint32_t _pressed_at = 0;
+    float _drag_offset = 0;
+
+    bool _intro_pending;
+    bool _status_visible = false;
+    bool _charging       = false;
+    stopwatch::WifiMode _wifi_mode = stopwatch::WifiMode::Off;
+    int _battery_level   = 0;
+    int _clock_minute    = 0;
+    uint32_t _opened_at;
+    uint32_t _last_status_poll;
+    uint32_t _last_status_animation;
+    uint32_t _status_shown_at = 0;
+    uint32_t _status_timeout  = 0;
+
+    const mcui::render::DisplayCaps _display_caps;
+    std::unique_ptr<uint16_t, decltype(&std::free)> _strip;
+    std::vector<mcui::render::DrawCmd> _commands;
+    std::vector<mcui::render::DrawCmd> _previous_commands;
+    mcui::render::DisplayList _display_list;
+    mcui::render::SoftwareRasterizer _rasterizer;
+    ArcClockSurface _clock_surface;
+#ifdef STOPWATCH_LAUNCHER_PROFILE
+    LauncherProfile _profile;
+    bool _profiling_started = false;
+    uint32_t _phase_started = 0;
+    unsigned _profile_step = 0;
+    void update_profile(uint32_t now);
+#endif
+    mcui::render::Compositor _compositor;
+
+    int wrap(int page) const;
+    void snap(int step, float release_velocity = 0);
+    int update_touch(uint32_t now, int x, int y, bool touching);
+    void show_status(uint32_t now, uint32_t timeout);
+    void hide_status();
+    void update_status(uint32_t now);
+    void render();
 };
 
-/**
- * @brief
- *
- */
-class GuidePage {
-public:
-    GuidePage();
-
-private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
-    std::unique_ptr<uitk::lvgl_cpp::Image> _img;
-};
+bool draw_launcher_guide();
 
 }  // namespace view

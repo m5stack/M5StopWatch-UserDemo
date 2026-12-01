@@ -4,16 +4,19 @@
  * SPDX-License-Identifier: MIT
  */
 #pragma once
-#include <smooth_lvgl.hpp>
-#include <uitk/short_namespace.hpp>
-#include <memory>
-#include "lgfx/utility/lgfx_qrcode.h"
+
+#include "imu_scene.h"
+#include <array>
+#include <mooncake_ui/render/compositor.h>
+#include <mooncake_ui/render/software_rasterizer.h>
+#include <mooncake_ui/core/animator.h>
+#include <vector>
 
 namespace view {
 
 class ImuView {
 public:
-    void init(lv_obj_t* parent);
+    ImuView();
     void update();
     void setBallOffset(float normalizedX, float normalizedY);
     void setBallSize(float normalizedValue);
@@ -21,30 +24,25 @@ public:
     void setAccelLabelValues(float accelX, float accelY, float accelZ);
 
 private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _click_mask;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _center_cross_horizontal;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _center_cross_vertical;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _ball;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _orbit_ball;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _overlay_cross_horizontal;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _overlay_cross_vertical;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _accel_x_label;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _accel_y_label;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _accel_z_label;
+    static constexpr int16_t StripRows = 16;
 
-    uitk::AnimateValue _anim_x;
-    uitk::AnimateValue _anim_y;
-    uitk::AnimateValue _anim_size;
-    uitk::AnimateValue _anim_orbit_angle;
-    bool _show_accel_labels       = true;
+    mcui::core::SpringState _anim_x;
+    mcui::core::SpringState _anim_y;
+    mcui::core::SpringState _anim_size;
+    mcui::core::SpringState _anim_orbit_angle;
+    uint32_t _last_animation;
+    bool _touch_down = false;
     bool _orbit_angle_initialized = false;
-    float _orbit_angle_unwrapped  = 0.0f;
+    float _orbit_angle_unwrapped = 0.0f;
+    ImuScene _scene;
 
-    void applyBallState();
-    void applyOrbitBallState();
-    void cycleAccelLabelVisibility();
-    void applyAccelLabelVisibility();
+    const mcui::render::DisplayCaps _caps;
+    std::vector<uint16_t> _strip;
+    std::array<mcui::render::DrawCmd, ImuSceneCommands> _commands{};
+    std::array<mcui::render::DrawCmd, ImuSceneCommands> _previous{};
+    mcui::render::DisplayList _list;
+    mcui::render::SoftwareRasterizer _rasterizer;
+    mcui::render::Compositor _compositor;
 };
 
 }  // namespace view

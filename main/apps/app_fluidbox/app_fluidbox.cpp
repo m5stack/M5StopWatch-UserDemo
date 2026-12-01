@@ -6,7 +6,7 @@
 #include "app_fluidbox.h"
 #include "FluidBoxConfig.h"
 
-#include <assets/assets.h>
+#include <icon_fluidbox.h>
 #include <hal/hal.h>
 #include <mooncake_log.h>
 #include <esp_timer.h>
@@ -27,7 +27,7 @@ AppFluidBox::AppFluidBox()
 {
     setAppInfo().name = "FluidBox";
 
-    setAppInfo().icon = (void*)&fluidbox_icon;
+    setAppInfo().icon = const_cast<mcui::render::SurfaceView*>(&stopwatch_assets::icon_fluidbox);
 }
 
 void AppFluidBox::onCreate()
@@ -41,18 +41,11 @@ void AppFluidBox::onOpen()
 
     _key_manager = std::make_unique<input::KeyManager>();
 
-    // FluidBox draws directly with M5GFX. Stop the LVGL worker and take/release
-    // its mutex once as a barrier so no in-flight LVGL flush can overlap our
-    // direct framebuffer ownership.
-    GetHAL().stopLvglUpdate();
-    if (GetHAL().lvglLock()) {
-        GetHAL().lvglUnlock();
-    }
-
-    auto& display = GetHAL().getDisplay();
-    display.startWrite();
+    auto& hal = GetHAL();
+    auto& display = hal.getDisplay();
+    hal.beginDisplayFrame();
     display.fillScreen(TFT_BLACK);
-    display.endWrite();
+    hal.presentDisplayFrame();
 
     // The solver owns more than 100 KB of fixed working arrays, so keep it
     // allocated only while this demo is actually open.
@@ -153,18 +146,8 @@ void AppFluidBox::onClose()
     _fluid.reset();
     _key_manager.reset();
 
-    auto& display = GetHAL().getDisplay();
-    display.startWrite();
-    display.fillScreen(TFT_BLACK);
-    display.endWrite();
-
-    // Hand display ownership back to LVGL. Mark the active screen dirty so the
-    // launcher repaint is never dependent on stale framebuffer contents.
-    if (GetHAL().lvglLock()) {
-        lv_obj_invalidate(lv_screen_active());
-        GetHAL().lvglUnlock();
-    }
-    GetHAL().startLvglUpdate();
+    // The render task has released the framebuffer. Invalidate the launcher's cached frame.
+    GetHAL().invalidateMooncakeFrame();
 }
 
 void AppFluidBox::renderTaskEntry(void* arg)
@@ -208,15 +191,16 @@ void AppFluidBox::renderLoop()
 
 void AppFluidBox::renderFrame()
 {
-    auto& display = GetHAL().getDisplay();
+    auto& hal = GetHAL();
+    auto& display = hal.getDisplay();
 
-    display.startWrite();
+    hal.beginDisplayFrame();
     if (_fluid_ready) {
         _fluid->render(display);
     } else {
         display.fillScreen(TFT_BLACK);
     }
-    display.endWrite();
+    hal.presentDisplayFrame();
 }
 
 void AppFluidBox::updateImu(int64_t nowMicros)

@@ -4,73 +4,63 @@
  * SPDX-License-Identifier: MIT
  */
 #pragma once
+
 #include <array>
-#include <memory>
+#include <cstddef>
+#include <cstdint>
+#include <mooncake_ui/render/compositor.h>
+#include <mooncake_ui/render/software_rasterizer.h>
 #include <vector>
-#include <smooth_lvgl.hpp>
-#include <uitk/short_namespace.hpp>
 
 namespace view {
 
 class FftView {
 public:
-    static constexpr std::size_t band_count         = 20;
-    static constexpr std::size_t reduced_band_count = 4;
-    using SpectrumBands                             = std::array<float, band_count>;
-    using ReducedSpectrumBands                      = std::array<float, reduced_band_count>;
+    static constexpr std::size_t BandCount = 20;
+    using SpectrumBands = std::array<float, BandCount>;
 
-    void init(lv_obj_t* parent);
-    void setSpectrum(const SpectrumBands& bands);
-    void setPeakFrequencyHz(float frequencyHz);
-    void update();
-    const SpectrumBands& displayBands() const
-    {
-        return _display_bands;
-    }
-    const ReducedSpectrumBands& reducedBands() const
-    {
-        return _reduced_bands;
-    }
-    int barRotation() const
-    {
-        return _bar_rot;
-    }
-    int barOffset() const
-    {
-        return _bar_ofs;
-    }
-    float barBlend() const
-    {
-        return _bar_blend;
-    }
+    FftView();
+    void update(const SpectrumBands& bands, float peak_frequency_hz);
 
 private:
-    std::unique_ptr<uitk::lvgl_cpp::Container> _panel;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _click_mask;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _center_disc;
-    std::unique_ptr<uitk::lvgl_cpp::Container> _spectrum_panel;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _peak_frequency_label;
-    std::unique_ptr<uitk::lvgl_cpp::Label> _peak_frequency_unit_label;
-    SpectrumBands _target_bands         = {};
-    SpectrumBands _display_bands        = {};
-    ReducedSpectrumBands _reduced_bands = {};
-    int _bar_rot                        = 0;
-    int _bar_ofs                        = 0;
-    int _bass_hit_count                 = 0;
-    int _bass_cooldown                  = 0;
-    int _rotation_dir                   = 1;
-    float _bar_blend                    = 0.0f;
-    float _disc_scale                   = 1.0f;
-    float _peak_frequency_hz            = 0.0f;
-    bool _show_center_labels            = true;
+    static constexpr std::size_t ReducedBandCount = 4;
+    static constexpr std::size_t CommandCount = BandCount * 2 + 4;
+    static constexpr int StripRows = 16;
+    static constexpr int DiscSize = 137;
+    static constexpr int RestRadius = 82;
 
-    void toggleCenterLabels();
-    void applyCenterLabelVisibility();
-    void updateCenterDisc();
-    void applyPeakFrequencyLabel();
     void updateReducedBands();
-    void updateMotionState();
-    void invalidateSpectrum();
+    void updateMotion();
+    void updateRadii();
+    void render();
+
+    SpectrumBands _display_bands{};
+    std::array<float, ReducedBandCount> _reduced_bands{};
+    std::array<int, BandCount> _radii;
+    int _rotation = 0;
+    std::size_t _variation = 0;
+    int _bass_hits = 0;
+    int _bass_cooldown = 0;
+    float _blend = 0.0f;
+    float _disc_scale = 1.0f;
+    int _disc_size = DiscSize;
+    std::array<char, 16> _frequency{};
+    bool _show_labels = true;
+    bool _touch_down = false;
+    bool _redraw_spectrum = false;
+    bool _needs_frame = true;
+    uint32_t _last_frame_ms = 0;
+
+    const mcui::render::DisplayCaps _caps;
+    std::vector<uint16_t> _strip;
+    // Prepare() reserves one float of coverage per viewport column plus four straight edges.
+    std::vector<float> _vector_scratch;
+    std::array<std::array<mcui::render::PointF, 4>, BandCount * 2> _vertices{};
+    std::array<mcui::render::DrawCmd, CommandCount> _commands{};
+    std::array<mcui::render::DrawCmd, CommandCount> _previous{};
+    mcui::render::DisplayList _list;
+    mcui::render::SoftwareRasterizer _rasterizer;
+    mcui::render::Compositor _compositor;
 };
 
 }  // namespace view
